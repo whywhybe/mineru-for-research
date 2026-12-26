@@ -1,4 +1,4 @@
-# codex-mineru-paper-reader
+# ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
 通过 MinerU 官方精准解析 API v4 将科研 PDF 转为本地 Markdown、JSON 和图片，再交给 Codex 进行阅读、综述或审稿。显式使用 `vlm`，不调用 Agent 轻量解析接口。
 
