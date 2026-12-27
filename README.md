@@ -1,6 +1,8 @@
 # ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
-通过 MinerU 官方精准解析 API v4 将科研 PDF 转为本地 Markdown、JSON 和图片，再交给 Codex 进行阅读、综述或审稿。显式使用 `vlm`，不调用 Agent 轻量解析接口。
+**MinerU for Research** 是一个面向科研阅读的 **Codex Skill**，帮助你在 Codex 中精读 PDF 论文、整理文献综述、辅助审稿，并为每个项目建立独立的文献索引。
+
+它通过 MinerU 官方精准解析 API v4 将 PDF 转为本地 Markdown、JSON 和图片。解析时显式使用 `vlm`，不调用 Agent 轻量解析接口。
 
 ## 功能
 
