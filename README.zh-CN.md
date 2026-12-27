@@ -1,7 +1,7 @@
 # ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
 <p align="center">
-  <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
+  <a href="README.en.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
 **MinerU for Research** 是一个面向科研阅读的 **Codex Skill**，帮助你在 Codex 中精读 PDF 论文、整理文献综述、辅助审稿，并为每个项目建立独立的文献索引。
@@ -29,7 +29,7 @@ cd mineru-for-research
 python -m pip install -r requirements.txt
 ```
 
-将仓库中的 `skill/` 整个文件夹复制到 Codex 的技能目录，并将副本重命名为 `codex-mineru-paper-reader`。更新已有安装前先备份。如果配置了 `CODEX_HOME`，安装目标为 `$CODEX_HOME/skills/codex-mineru-paper-reader`。该目录下应直接包含 `SKILL.md`、`scripts/` 和 `references/`。
+将仓库中的 `skill/` 整个文件夹复制到 Codex 的技能目录，并将副本重命名为 `mineru-for-research`。更新已有安装前先备份。如果配置了 `CODEX_HOME`，安装目标为 `$CODEX_HOME/skills/mineru-for-research`。该目录下应直接包含 `SKILL.md`、`scripts/` 和 `references/`。
 
 在本机配置 MinerU 精准解析 API 的 Token。不要把 Token 发到聊天、写入命令参数或提交到仓库。
 
@@ -40,7 +40,7 @@ python -m pip install -r requirements.txt
 
 可以直接在 Codex 中提出具体的阅读问题。
 
-> 用 `codex-mineru-paper-reader` 阅读 `paper.pdf`。定理 1 需要哪些假设？请核对附录中的证明，并记录实际读过的章节。
+> 用 `$mineru-for-research` 阅读 `paper.pdf`。定理 1 需要哪些假设？请核对附录中的证明，并记录实际读过的章节。
 
 也可以从克隆仓库的根目录运行解析脚本。若使用已安装的副本，将 `skill/scripts/reader.py` 替换为安装目录下 `scripts/reader.py` 的路径。
 

@@ -1,9 +1,9 @@
 ---
-name: codex-mineru-paper-reader
+name: mineru-for-research
 description: Read research PDFs through MinerU official precision API v4, including online PDF acquisition, persistent local Markdown/JSON/image caching and project literature indexes. Use before extracting research-paper PDFs as text in ordinary Codex, official PDF skills, or ARS-Codex reading/review workflows. Not needed for metadata-only lookup or PDF creation.
 ---
 
-# Research paper reading
+# MinerU for Research
 
 Use this skill as the ingestion stage; continue the user's chosen research/review skill afterwards. Do not edit other installed skills.
 

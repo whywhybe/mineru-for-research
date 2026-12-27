@@ -1,12 +1,12 @@
-"""Check the two guides and publish the English version as the GitHub homepage."""
+"""Check the two guides and publish the Chinese version as the GitHub homepage."""
 import argparse
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SWITCH = {
-    "en": '<strong>English</strong> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>',
-    "zh-CN": '<a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>',
+    "en": '<strong>English</strong> &nbsp;·&nbsp; <a href="README.md">简体中文</a>',
+    "zh-CN": '<a href="README.en.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>',
 }
 
 
@@ -29,8 +29,8 @@ def signature(block):
 
 
 def build():
-    english, en = read_guide("en")
-    _, zh = read_guide("zh-CN")
+    _, en = read_guide("en")
+    chinese, zh = read_guide("zh-CN")
     if en[0] != zh[0]:
         raise SystemExit("Banner mismatch between English and Chinese")
     if len(en) != len(zh):
@@ -39,7 +39,7 @@ def build():
         if signature(left) != signature(right):
             raise SystemExit(f"Check paired block {i}: {left[:55]!r} / {right[:55]!r}")
 
-    return english + "\n"
+    return chinese + "\n"
 
 
 if __name__ == "__main__":
@@ -51,6 +51,6 @@ if __name__ == "__main__":
     if args.check:
         if not page.exists() or page.read_text(encoding="utf-8") != expected:
             raise SystemExit("README.md is stale. Run python scripts/sync_readme.py")
-        print("Guide checks passed. README.md matches README.en.md.")
+        print("Guide checks passed. README.md matches README.zh-CN.md.")
     else:
         page.write_text(expected, encoding="utf-8", newline="\n")

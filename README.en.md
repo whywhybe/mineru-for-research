@@ -1,7 +1,7 @@
 # ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
 <p align="center">
-  <strong>English</strong> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
+  <strong>English</strong> &nbsp;·&nbsp; <a href="README.md">简体中文</a>
 </p>
 
 **MinerU for Research** is a **Codex Skill** for reading research papers in PDF format. Use it to examine a method in detail, synthesize findings across papers, review a manuscript, and keep a separate literature index for each project.
@@ -29,7 +29,7 @@ cd mineru-for-research
 python -m pip install -r requirements.txt
 ```
 
-Copy the entire `skill/` folder into your Codex skills directory and rename the copy to `codex-mineru-paper-reader`. Back up an existing installation first. If `CODEX_HOME` is set, install the copy at `$CODEX_HOME/skills/codex-mineru-paper-reader`. The installed directory should contain `SKILL.md`, `scripts/`, and `references/` directly.
+Copy the entire `skill/` folder into your Codex skills directory and rename the copy to `mineru-for-research`. Back up an existing installation first. If `CODEX_HOME` is set, install the copy at `$CODEX_HOME/skills/mineru-for-research`. The installed directory should contain `SKILL.md`, `scripts/`, and `references/` directly.
 
 Set up a MinerU Precision API token locally. Never paste it into chat, put it in a command argument, or commit it.
 
@@ -40,7 +40,7 @@ Set up a MinerU Precision API token locally. Never paste it into chat, put it in
 
 Try asking Codex to investigate a specific question.
 
-> Use `codex-mineru-paper-reader` to read `paper.pdf`. What assumptions does Theorem 1 need? Check its proof in the appendix and record which sections you examined.
+> Use `$mineru-for-research` to read `paper.pdf`. What assumptions does Theorem 1 need? Check its proof in the appendix and record which sections you examined.
 
 You can also run the parser from the cloned repository root. For an installed copy, replace `skill/scripts/reader.py` with the path to its `scripts/reader.py`.
 
