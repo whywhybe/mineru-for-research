@@ -1,6 +1,8 @@
 # ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
-[English](README.en.md) · [简体中文](README.zh-CN.md) · [Bilingual README](README.md)
+<p align="center">
+  <strong>English</strong> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
+</p>
 
 **MinerU for Research** is a **Codex Skill** for reading research papers in PDF format. Use it to examine a method in detail, synthesize findings across papers, review a manuscript, and keep a separate literature index for each project.
 

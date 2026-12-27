@@ -1,6 +1,8 @@
 # ![MinerU for Research — Document Parsing · Close Reading · Project Libraries](assets/mineru-for-research.png)
 
-[English](README.en.md) · [简体中文](README.zh-CN.md) · [双语首页](README.md)
+<p align="center">
+  <a href="README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
+</p>
 
 **MinerU for Research** 是一个面向科研阅读的 **Codex Skill**，帮助你在 Codex 中精读 PDF 论文、整理文献综述、辅助审稿，并为每个项目建立独立的文献索引。
 
