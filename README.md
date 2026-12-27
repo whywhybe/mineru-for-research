@@ -4,7 +4,7 @@
   <a href="README.en.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
-**MinerU for Research** 是一个面向科研阅读的 **Codex Skill**，帮助你在 Codex 中精读 PDF 论文、整理文献综述、辅助审稿，并为每个项目建立独立的文献索引。
+**MinerU for Research** 是一个面向科研阅读的 **Codex Skill**。用它精读论文、检索项目文献、关联补充材料，并追溯结论的出处与版本。
 
 它通过 MinerU 官方精准解析 API v4 的 `vlm` 模式将 PDF 转为本地 Markdown、结构化 JSON 和图片。默认启用公式和表格识别，解析失败时会报告错误，不会改用 Agent 轻量接口或纯文本提取。
 
@@ -15,7 +15,7 @@
 - 保存批次信息，支持单次状态查询、原批次续查和下载文件的完整性校验。
 - 为每个项目分别维护文献索引和阅读笔记，原始解析结果保持不变。
 - 只要已核验的缓存完整，即使本地文件发生变化，也能离线找回解析时的原版 PDF。
-- 每次运行生成脱敏日志，记录处理阶段、HTTP 状态和 MinerU 返回的错误信息。
+- 解析器运行时生成脱敏日志，记录处理阶段、HTTP 状态和 MinerU 返回的错误信息。
 
 **上传前请确认你有权将论文发送给 MinerU。** 新建解析任务会上传 PDF，请遵守保密要求和仅限本地处理的约定。
 
@@ -52,9 +52,30 @@ python skill/scripts/reader.py "/path/to/paper.pdf" --project "/path/to/research
 
 返回 `state=done` 后，可通过 `markdown` 阅读正文，通过 `structured_json` 查看表格和公式结构，通过 `original_pdf` 核对引用。请保留返回的 `cache_id`，方便后续查找。
 
-指定 `--project` 时，脚本将标题和缓存标识写入 `literature/index.json`。省略该参数时，脚本跳过项目登记。Codex 将任务笔记、勘误和实际阅读范围记录在 `literature/notes/`。不要直接修改原始解析结果，删除项目时也应保留共享缓存。
+传入 `--project` 时，脚本会更新 `literature/index.json` 并生成项目阅读副本和 `literature/library.json`。仅登记索引可加 `--reference-only`。解析完成后另查 `library_error`，登记失败可从缓存重新导入。手写笔记保留在 `literature/notes/`。省略项目参数时只处理全局缓存。
 
 默认缓存目录为 `~/Documents/Codex/MinerU-Library`。路径优先级从高到低依次为 `--cache-root`、`MINERU_CACHE_ROOT`、`SKILL.md` 同目录下 `config.json` 中的 `cache_root`、默认目录。本机配置不纳入版本控制。
+
+## 项目文献库
+
+查找已读文献先用 `lookup`。旧库可以先用 `plan` 只读预览，检查缺口后再用 `import` 导入选定材料。将 `PROJECT`、`CACHE_ID` 和 `ENTRY` 分别替换为项目根目录、缓存标识和返回的条目标识。以下示例在仓库根目录运行。
+
+```sh
+python -B skill/scripts/library.py --project PROJECT lookup "Paper title"
+python -B skill/scripts/library.py --project PROJECT plan
+python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
+python -B skill/scripts/library.py --project PROJECT search "Theorem 1" --limit 5
+python -B skill/scripts/library.py --project PROJECT read ENTRY --page 4
+python -B skill/scripts/library.py --project PROJECT record ENTRY --question "Assumptions" --finding "See Theorem 1" --pending "Verify appendix"
+```
+
+- [项目设置](skill/references/library.md)介绍 `reference`、`reading` 和 `archive`。默认的 `reading` 副本保存 PDF 正文、内容列表和引用图片。保留全局缓存以便恢复原件，分享前检查项目的 Git 跟踪与备份规则。
+- [检索与续读](skill/references/discovery.md)支持定位行段、内容块和解析页。按需运行 `reindex` 建立本机 SQLite FTS5 索引。用 `--also` 指定其他项目，用 `--semantic` 根据本地词语共现扩展查询。无需下载模型或运行后台服务。
+- [阅读历史](skill/references/evidence.md)介绍 `alias`、`collection`、`record` 和 `history`。分别记录版本、发现、待核问题和实际核验范围。引用解析页前仍须对照原件。
+- [本地格式](skill/references/formats.md)介绍如何用 `add` 加入 Markdown、LaTeX、BibTeX、XML、HTML、代码、表格、Word、PowerPoint、EPUB 和图片。读取时保留原生位置。图片提供元数据和供查看的原件，不自动做 OCR。
+- [迁移与关联](skill/references/portability.md)介绍如何用 `zotero` 离线匹配导出的 JSON，用 `export` 导出选定材料，用 `verify` 复验迁移副本。默认导出不含私有正文和阅读历史，分享前请审查附件与权限。
+
+查库可完全离线。续查已有解析任务可以用 `python skill/scripts/reader.py --resume CACHE_ID`，无需重新获取来源文件。未结束的远端任务仍需网络和 Token。详见[批次恢复](skill/references/resume.md)。
 
 ## 上传、轮询与续查
 
@@ -107,7 +128,7 @@ python skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cache"
 - **MinerU API 拒绝鉴权**时，检查 Token 及权限。触发条件为 API 返回 HTTP 401/403 或 `A0202`、`A0211`。存储链接返回 401/403 不能证明 API 拒绝了 Token。
 - **遇到限流、服务端错误或任务失败**时，保存观察到的状态和错误消息。重试成功也无法确定原始故障的原因。
 - **提交或上传状态不明**时，保留现有任务。已有批次 ID 时用 `--recover` 避免重复 POST 或 PUT。没有批次 ID 时需人工核对。
-- **结果包下载或解压失败**时，保留部分下载和旧 ZIP。需要重新获取本地尚未完成的批次结果时，在原命令后加 `--recover --redownload-result`。旧 ZIP 会移至 `artifacts/`，如已有解压结果冲突则停止。单独使用 `--redownload-result` 在缓存未命中时可能触发新上传，也不能强制刷新已完成的缓存。
+- **结果包下载或解压失败**时，保留部分下载和旧 ZIP。需要重新获取本地尚未完成的批次结果时，在原命令后加 `--recover --redownload-result`。旧 ZIP 会移至 `artifacts/`，如已有解压结果冲突则停止。`--redownload-result` 要求已有匹配批次，不会发起新上传，也不会刷新已完成的缓存。
 
 如果只有 `--status` 显示远端任务失败，先在原命令后加 `--recover`，让脚本记录本地失败状态。确认本地状态为 `failed` 后，先离线归档旧尝试，再显式关联重试。用归档命令返回的 `retry_from` 值替换 `ARCHIVE_NAME`。下例假定原任务使用默认语言和 OCR 设置。
 
@@ -136,7 +157,7 @@ Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次�
 python -m unittest discover -s skill/scripts -p "test_*.py"
 ```
 
-本版通过 68 项离线测试和技能格式校验。测试覆盖上传确认、宽限期到期、短等待、禁止重复提交与上传、单次状态查询、原文恢复、日志脱敏及失败重试。
+离线测试覆盖上传与恢复、缓存完整性、项目入库、检索与续读、版本证据、格式定位和迁移校验。
 
 一次真实接口测试使用单页合成文档，依次观察到 `waiting-file → pending → running → done`，全程只创建一个批次、上传一次。随后调整了短等待截止时的查询逻辑，并用模拟时钟及这次测试的状态序列和结果 ZIP 完成离线验证。
 

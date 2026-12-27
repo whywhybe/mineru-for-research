@@ -214,15 +214,22 @@ def extract(archive, target):
 def link_project(project, key, title):
     if not project:
         return
-    folder = Path(project).resolve() / 'literature'
+    folder = cache_path(Path(project).resolve(), 'literature')
     with lock(folder / '.index.lock'):
-        p = folder / 'index.json'
+        p = cache_path(folder, 'index.json')
+        cache_path(folder, 'index.tmp')
         obj = read(p) if p.exists() else {'schema': 1, 'documents': {}}
-        obj['documents'].setdefault(key, {'title': title, 'cache_id': key})
-        save(p, obj)
+        if obj.get('schema') != 1 or not isinstance(obj.get('documents'), dict):
+            raise RuntimeError('Unsupported project index')
+        if key not in obj['documents']:
+            obj['documents'][key] = {'title': title, 'cache_id': key}
+            save(p, obj)
 
 def cache_path(folder, relative):
     """Resolve a manifest path without allowing writes/deletes outside its cache."""
+    relative = Path(relative)
+    if relative.anchor or not relative.parts or '..' in relative.parts or any(':' in part for part in relative.parts):
+        raise RuntimeError('Unsafe cache path')
     path = folder / relative
     if not path.resolve().is_relative_to(folder.resolve()) or path.is_symlink():
         raise RuntimeError('Unsafe cache path')
@@ -234,14 +241,14 @@ def same_original(path, sha):
     except OSError:
         return False
 
-def plan_original_storage(folder, m):
+def plan_original_storage(folder, m, *, allow_external=True):
     """Plan cleanup only for new caches, retaining a byte-identical ZIP backup."""
     sha = m['sha256']
     original = {'kind': m['source_kind'], 'local_path': m.get('local_source'),
                 'cached_path': 'source.pdf', 'zip_member': None}
     m['original'] = original
     matches = []
-    with zipfile.ZipFile(folder / 'result.zip') as z:
+    with zipfile.ZipFile(cache_path(folder, 'result.zip')) as z:
         for info in z.infolist():
             if not info.is_dir() and info.filename.lower().endswith('.pdf'):
                 with z.open(info) as stream:
@@ -256,7 +263,7 @@ def plan_original_storage(folder, m):
         return
     original['zip_member'] = matches[0][0]
     external = Path(m['local_source']) if m.get('local_source') else None
-    use_external = external is not None and same_original(external, sha)
+    use_external = allow_external and external is not None and same_original(external, sha)
     original['cached_path'] = None if use_external else matches[0][1]
     keep = external.resolve() if use_external else cache_path(folder, original['cached_path']).resolve()
     removals = []
@@ -274,7 +281,7 @@ def finish_original_cleanup(folder, m):
     pending = m.get('original_cleanup_pending', [])
     if not pending:
         return
-    if digest(folder / 'result.zip') != m['files']['result.zip']:
+    if digest(cache_path(folder, 'result.zip')) != m['files']['result.zip']:
         raise RuntimeError('CACHE_DAMAGED: result ZIP hash mismatch; original retained')
     for relative in pending:
         path = cache_path(folder, relative)
@@ -286,14 +293,14 @@ def finish_original_cleanup(folder, m):
     save(folder / 'manifest.json', m)
 
 def verify_cache(folder, m):
-    if not all(same_original(cache_path(folder, p), h) for p, h in m['files'].items()):
+    if not m.get('files') or not all(same_original(cache_path(folder, p), h) for p, h in m['files'].items()):
         raise RuntimeError('CACHE_DAMAGED: preserve evidence; repair from original result ZIP')
 
-def original_pdf(folder, m):
+def original_pdf(folder, m, *, allow_external=True):
     """Resolve the parsed version, restoring from ZIP if the local input changed."""
     original = m.get('original', {'cached_path': 'source.pdf'})
     external = original.get('local_path')
-    if external and same_original(Path(external), m['sha256']):
+    if allow_external and external and same_original(Path(external), m['sha256']):
         return str(Path(external).resolve())
     relative = original.get('cached_path')
     if relative and same_original(cache_path(folder, relative), m['sha256']):
@@ -301,7 +308,7 @@ def original_pdf(folder, m):
     member = original.get('zip_member')
     if not member:
         raise RuntimeError('CACHE_DAMAGED: no verified original PDF available')
-    archive = folder / 'result.zip'
+    archive = cache_path(folder, 'result.zip')
     if digest(archive) != m['files']['result.zip']:
         raise RuntimeError('CACHE_DAMAGED: result ZIP hash mismatch')
     # Restore outside mineru_raw; never overwrite the user's input or parsed files.
@@ -323,14 +330,15 @@ def original_pdf(folder, m):
 
 @diag.logged('original')
 def resolve_original(root, key):
-    if not re.fullmatch(r'[0-9a-f]{64}-[0-9a-f]{16}', key):
-        raise RuntimeError('Invalid cache ID')
+    valid_key(key)
     root = Path(root).resolve()
-    folder = root / 'documents' / key
-    if not (folder / 'manifest.json').is_file():
+    folder = cache_path(root, 'documents/' + key)
+    manifest = cache_path(folder, 'manifest.json')
+    if not manifest.is_file():
         raise RuntimeError('Cache ID not found')
-    with lock(root / 'locks' / (key + '.lock')):
-        m = read(folder / 'manifest.json')
+    with lock(cache_path(root, 'locks/' + key + '.lock')):
+        cache_path(folder, 'manifest.tmp')
+        m = read(manifest)
         if m.get('cache_id') != key:
             raise DiagnosticError('CACHE_STATE_INVALID', 'Manifest cache ID does not match requested cache')
         run = diag.CURRENT.get()
@@ -353,8 +361,16 @@ def change_state(folder, m, state=None, remote=None):
 
 
 def valid_key(key):
-    if not re.fullmatch(r'[0-9a-f]{64}-[0-9a-f]{16}', key):
+    if not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{64}-[0-9a-f]{16}', key):
         raise DiagnosticError('CACHE_ID_INVALID', 'Invalid cache ID')
+
+
+def cache_key(sha, params):
+    return sha + '-' + hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def valid_batch(batch):
+    return isinstance(batch, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', batch) is not None
 
 
 def begin_query(folder, m):
@@ -368,7 +384,7 @@ def begin_query(folder, m):
 def poll_batch(folder, m, token):
     """One GET; timestamp only a validated matching result, never a cached state."""
     batch = m.get('batch_id')
-    if not isinstance(batch, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', batch):
+    if not valid_batch(batch):
         raise DiagnosticError('CACHE_STATE_INVALID', 'Valid saved batch ID required; no request made', request_sent=False)
     run = diag.CURRENT.get()
     run.stage('poll')
@@ -456,9 +472,10 @@ def query_status(root, key):
     folder = cache_path(root, 'documents/' + key)
     run = diag.CURRENT.get()
     run.identify(key)
-    with lock(root / 'locks' / (key + '.lock')):
-        m = read(folder / 'manifest.json')
-        if m.get('cache_id') != key or not isinstance(m.get('batch_id'), str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', m['batch_id']):
+    with lock(cache_path(root, 'locks/' + key + '.lock')):
+        cache_path(folder, 'manifest.tmp')
+        m = read(cache_path(folder, 'manifest.json'))
+        if m.get('cache_id') != key or not valid_batch(m.get('batch_id')):
             raise DiagnosticError('CACHE_STATE_INVALID', 'Matching cache and saved batch ID required; no request made', request_sent=False)
         with run.bound(folder, m, save):
             begin_query(folder, m)
@@ -482,14 +499,15 @@ def archive_failed(root, key):
     run = diag.CURRENT.get()
     run.identify(key)
     run.stage('archive_failed')
-    with lock(root / 'locks' / (key + '.lock')):
-        m = read(folder / 'manifest.json')
-        if m['state'] != 'failed':
+    with lock(cache_path(root, 'locks/' + key + '.lock')):
+        manifest = cache_path(folder, 'manifest.json')
+        m = read(manifest)
+        if m.get('cache_id') != key or m.get('state') != 'failed':
             raise DiagnosticError('RETRY_BLOCKED', 'Only confirmed failed tasks can be archived for retry')
         name = key + '-attempt-' + run.run_id
-        dest = cache_path(root, 'failed/' + name)
+        dest = cache_path(cache_path(root, 'failed'), name)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        old_hash = digest(folder / 'manifest.json')
+        old_hash = digest(manifest)
         # Both resolved paths are confined to this cache root. Rename preserves all evidence.
         folder.rename(dest)
         run.emit('failed_archived', batch_id=m.get('batch_id'), retry_from=name, previous_manifest_sha256=old_hash)
@@ -500,28 +518,37 @@ def archive_failed(root, key):
 def retry_link(root, name, key, params):
     if not name or Path(name).name != name or not re.fullmatch(r'[a-zA-Z0-9._-]+', name):
         raise DiagnosticError('RETRY_BLOCKED', 'Invalid failed-attempt directory name')
-    old_path = cache_path(root, 'failed/' + name) / 'manifest.json'
+    old_path = cache_path(cache_path(cache_path(root, 'failed'), name), 'manifest.json')
     old = read(old_path)
-    if old.get('state') != 'failed' or old.get('cache_id') != key or old.get('parameters') != params:
+    if (old.get('state') != 'failed' or old.get('cache_id') != key or old.get('parameters') != params
+            or old.get('sha256') != key[:64]):
         raise DiagnosticError('RETRY_BLOCKED', 'Archived failed attempt does not match this PDF and parameters')
     return {'archive': 'failed/' + name, 'batch_id':old.get('batch_id'),
             'attempt_id':old.get('attempt_id'), 'manifest_sha256':digest(old_path)}
 
 
-def finish_result(folder, m, row, args, run):
-    archive = folder / 'result.zip'
+def finish_result(folder, m, row, args, run, *, allow_external=True):
+    archive = cache_path(folder, 'result.zip')
+    raw = cache_path(folder, 'mineru_raw')
     run.stage('zip_download')
-    if getattr(args, 'redownload_result', False) and archive.exists():
-        if (folder / 'mineru_raw').exists():
-            raise DiagnosticError('RESULT_CONFLICT', 'Extracted output exists; inspect it before redownloading')
+    if raw.exists():
+        raise DiagnosticError('RESULT_CONFLICT', 'Existing raw output requires inspection before replacement')
+    redownload = getattr(args, 'redownload_result', False)
+    need_download = redownload or not archive.exists()
+    if need_download:
+        url = row.get('full_zip_url')
+        if not isinstance(url, str) or not url:
+            raise DiagnosticError('API_RESPONSE_INVALID', 'Completed result has no ZIP URL')
+        safe_url(url)
+    if redownload and archive.exists():
         previous = cache_path(folder, 'artifacts/result-' + run.run_id + '.zip')
         previous.parent.mkdir(parents=True, exist_ok=True)
         archive.rename(previous)
         run.emit('result_preserved', file=previous.relative_to(folder).as_posix())
-    if not archive.exists():
+    if need_download:
         candidate = cache_path(folder, 'downloads/' + run.run_id + '.zip')
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        download(row['full_zip_url'], candidate, 1024**3)
+        download(url, candidate, 1024**3)
         candidate.replace(archive)
     else:
         run.emit('zip_reused', file='result.zip')
@@ -529,16 +556,16 @@ def finish_result(folder, m, row, args, run):
     with tempfile.TemporaryDirectory(dir=folder, prefix='unpack-') as stage:
         staged = Path(stage) / 'mineru_raw'
         md, js = extract(archive, staged)
-        if (folder / 'mineru_raw').exists():
+        if raw.exists():
             raise DiagnosticError('RESULT_CONFLICT', 'Existing raw output requires inspection before replacement')
-        staged.replace(folder / 'mineru_raw')
+        staged.replace(raw)
     run.stage('cache_finalize')
     m.update(completed_at=time.time(), markdown=md, structured_json=js,
              page_anchors='UNVERIFIED', semantic_quality='NOT_ASSESSED')
-    m['files'] = {p.relative_to(folder).as_posix():digest(p) for p in folder.rglob('*')
+    m['files'] = {p.relative_to(folder).as_posix():digest(cache_path(folder, p.relative_to(folder))) for p in folder.rglob('*')
                   if p.is_file() and p.name not in ('manifest.json', 'manifest.tmp')}
     if 'source_kind' in m:
-        plan_original_storage(folder, m)
+        plan_original_storage(folder, m, allow_external=allow_external)
     change_state(folder, m, 'done')
     finish_original_cleanup(folder, m)
 
@@ -546,8 +573,17 @@ def finish_result(folder, m, row, args, run):
 @diag.logged('ingest')
 def ingest(args):
     run = diag.CURRENT.get()
-    recover = getattr(args, 'recover', False)
     root = Path(args.cache_root).resolve()
+    resume = getattr(args, 'resume', None)
+    if resume is not None:
+        valid_key(resume)
+        if getattr(args, 'source', None) or getattr(args, 'retry_from', None):
+            raise DiagnosticError('CACHE_STATE_INVALID', 'Resume requires a cache ID without a source or retry archive',
+                                  request_sent=False)
+        return ingest_cached(args, root, resume)
+    if getattr(args, 'redownload_result', False) and getattr(args, 'retry_from', None):
+        raise DiagnosticError('RETRY_BLOCKED', 'Choose a saved batch redownload or a new linked retry',
+                              request_sent=False)
     root.mkdir(parents=True, exist_ok=True)
     run.stage('source')
     with tempfile.TemporaryDirectory(dir=root, prefix='ingest-') as tmp:
@@ -566,111 +602,168 @@ def ingest(args):
         params = {'model_version': 'vlm', 'enable_formula': True, 'enable_table': True,
                   'language': args.language, 'is_ocr': args.ocr}
         sha = digest(source)
-        key = sha + '-' + hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
-        run.identify(key)
-        folder = root / 'documents' / key
-        with lock(root / 'locks' / (key + '.lock')):
-            manifest = folder / 'manifest.json'
-            retry_from = getattr(args, 'retry_from', None)
-            if manifest.exists():
-                m = read(manifest)
-                if m.get('cache_id') != key:
-                    raise DiagnosticError('CACHE_STATE_INVALID', 'Manifest cache ID does not match input')
-                if retry_from and m.get('previous_attempt', {}).get('archive') != 'failed/' + retry_from:
-                    raise DiagnosticError('RETRY_BLOCKED', 'Active cache belongs to a different attempt; preserve it first')
+        key = cache_key(sha, params)
+        return ingest_cached(args, root, key, source=source, provenance=provenance, params=params)
+
+
+def ingest_cached(args, root, key, *, source=None, provenance=None, params=None):
+    run = diag.CURRENT.get()
+    by_id = source is None
+    recover = by_id or getattr(args, 'recover', False)
+    redownload = getattr(args, 'redownload_result', False)
+    reconcile = recover or redownload
+    folder = cache_path(root, 'documents/' + key)
+    run.identify(key)
+    with lock(cache_path(root, 'locks/' + key + '.lock')):
+        manifest = cache_path(folder, 'manifest.json')
+        cache_path(folder, 'manifest.tmp')
+        retry_from = getattr(args, 'retry_from', None)
+        if manifest.exists():
+            m = read(manifest)
+            saved_params = m.get('parameters') if isinstance(m, dict) else None
+            if (not isinstance(saved_params, dict) or m.get('cache_id') != key
+                    or m.get('sha256') != key[:64] or cache_key(key[:64], saved_params) != key):
+                raise DiagnosticError('CACHE_STATE_INVALID', 'Manifest PDF or parameters do not match the cache ID',
+                                      request_sent=False)
+            if retry_from and m.get('previous_attempt', {}).get('archive') != 'failed/' + retry_from:
+                raise DiagnosticError('RETRY_BLOCKED', 'Active cache belongs to a different attempt; preserve it first')
+        else:
+            if redownload:
+                raise DiagnosticError('REDOWNLOAD_BATCH_MISSING', 'No matching saved batch for result redownload',
+                                      request_sent=False)
+            if folder.exists() and any(folder.iterdir()):
+                raise DiagnosticError('ORPHAN_CACHE', 'Cache directory has files but no manifest; preserve and inspect it before submitting')
+            if recover:
+                raise DiagnosticError('RECOVERY_BATCH_MISSING',
+                                      'No saved batch for this PDF and parameters. Check the input and cache root.',
+                                      request_sent=False)
+            previous = retry_link(root, retry_from, key, params) if retry_from else None
+            # A manually archived failure must also be linked before a new POST.
+            if previous is None:
+                failed = cache_path(root, 'failed')
+                for old in failed.glob('*/manifest.json'):
+                    old_manifest = read(cache_path(cache_path(failed, old.parent.name), 'manifest.json'))
+                    if old_manifest.get('cache_id') == key and old_manifest.get('state') == 'failed':
+                        raise DiagnosticError('RETRY_LINK_REQUIRED', 'Archived failure exists; specify --retry-from to link the new attempt')
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, cache_path(folder, 'source.pdf'))
+            m = {'schema':1, 'cache_id':key, 'sha256':key[:64], 'parameters':params,
+                 'source':provenance, 'created_at':time.time(), 'state':'prepared', 'attempt_id':run.run_id}
+            m['source_kind'] = 'network' if args.source.startswith(('https://', 'http://')) else 'local'
+            if m['source_kind'] == 'local':
+                m['local_source'] = provenance
+            if previous:
+                m['previous_attempt'] = previous
+            save(manifest, m)
+        with run.bound(folder, m, save):
+            if m.get('previous_attempt'):
+                previous = m['previous_attempt']
+                run.emit('retry_linked', retry_from=previous['archive'], previous_batch_id=previous.get('batch_id'), previous_manifest_sha256=previous['manifest_sha256'])
+            run.stage('cache_verify')
+            if m['state'] == 'done':
+                verify_cache(folder, m)
+                finish_original_cleanup(folder, m)
             else:
-                if folder.exists() and any(folder.iterdir()):
-                    raise DiagnosticError('ORPHAN_CACHE', 'Cache directory has files but no manifest; preserve and inspect it before submitting')
-                if recover:
-                    raise DiagnosticError('RECOVERY_BATCH_MISSING',
-                                          'No saved batch for this PDF and parameters. Check the input and cache root.',
+                run.stage('recovery_check')
+                if m['state'] == 'failed':
+                    raise DiagnosticError('TASK_PREVIOUSLY_FAILED', 'Previous MinerU task failed; archive it before an explicitly linked retry')
+                if m['state'] not in ('prepared','submission_unknown','upload_unknown','waiting-file','submitted'):
+                    raise DiagnosticError('CACHE_STATE_INVALID', 'Unknown cache state; no task submitted')
+                if redownload and not m.get('batch_id'):
+                    raise DiagnosticError('REDOWNLOAD_BATCH_MISSING', 'Valid saved batch required for result redownload',
                                           request_sent=False)
-                previous = retry_link(root, retry_from, key, params) if retry_from else None
-                # A manually archived failure must also be linked before a new POST.
-                if previous is None and (root / 'failed').exists():
-                    for old in (root / 'failed').glob('*/manifest.json'):
-                        old_manifest = read(old)
-                        if old_manifest.get('cache_id') == key and old_manifest.get('state') == 'failed':
-                            raise DiagnosticError('RETRY_LINK_REQUIRED', 'Archived failure exists; specify --retry-from to link the new attempt')
-                folder.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, folder / 'source.pdf')
-                m = {'schema':1, 'cache_id':key, 'sha256':sha, 'parameters':params,
-                     'source':provenance, 'created_at':time.time(), 'state':'prepared', 'attempt_id':run.run_id}
-                m['source_kind'] = 'network' if args.source.startswith(('https://', 'http://')) else 'local'
-                if m['source_kind'] == 'local':
-                    m['local_source'] = provenance
-                if previous:
-                    m['previous_attempt'] = previous
-                save(manifest, m)
-            with run.bound(folder, m, save):
-                if m.get('previous_attempt'):
-                    previous = m['previous_attempt']
-                    run.emit('retry_linked', retry_from=previous['archive'], previous_batch_id=previous.get('batch_id'), previous_manifest_sha256=previous['manifest_sha256'])
-                run.stage('cache_verify')
-                if m['state'] == 'done':
-                    verify_cache(folder, m)
-                    finish_original_cleanup(folder, m)
+                if (recover or m['state'] != 'prepared') and not m.get('batch_id'):
+                    raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Submission state has no batch ID. Reconcile manually without repeating POST.', request_sent=False)
+                if m.get('batch_id') is not None and not valid_batch(m['batch_id']):
+                    raise DiagnosticError('CACHE_STATE_INVALID', 'Invalid saved batch ID; no request made',
+                                          request_sent=False)
+                cached_source = cache_path(folder, 'source.pdf')
+                if digest(cached_source) != m['sha256']:
+                    raise RuntimeError('CACHE_DAMAGED: original PDF hash mismatch')
+                if m['state'] in ('submission_unknown','upload_unknown','waiting-file') and not reconcile:
+                    raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Use --recover to query the saved batch; no automatic duplicate upload')
+                if m.get('batch_id'):
+                    begin_query(folder, m)
+                run.stage('credential')
+                token = get_token()
+                if not token:
+                    raise DiagnosticError('LOCAL_TOKEN_MISSING', 'MINERU_API_TOKEN is not configured; source preserved, no upload made', request_sent=False)
+                diag.remember_secret(token)
+                if not m.get('batch_id'):
+                    run.stage('submit')
+                    change_state(folder, m, 'submission_unknown')
+                    payload = {k:v for k,v in params.items() if k != 'is_ocr'}
+                    payload['files'] = [{'name':'source.pdf','data_id':key,'is_ocr':args.ocr}]
+                    try:
+                        data = api('POST', '/file-urls/batch', token, payload)
+                    except TokenRejected:
+                        change_state(folder, m, 'prepared')
+                        raise
+                    if not valid_batch(data.get('batch_id')):
+                        raise DiagnosticError('API_RESPONSE_INVALID', 'Missing or invalid batch ID; submission acceptance unknown')
+                    if any(secret in data['batch_id'] for secret in run.secrets):
+                        raise DiagnosticError('API_RESPONSE_INVALID', 'Batch ID contains credential material; submission acceptance unknown')
+                    m['batch_id'] = data['batch_id']
+                    change_state(folder, m, 'upload_unknown')
+                    run.stage('upload')
+                    if len(data.get('file_urls', [])) != 1:
+                        raise DiagnosticError('UPLOAD_FAILED', 'Invalid upload URL count; batch preserved for reconciliation', request_sent=False)
+                    with cached_source.open('rb') as f:
+                        r = requests.put(safe_url(data['file_urls'][0]), data=f, timeout=(20, 180), allow_redirects=False)
+                        run.emit('http_response', http_status=r.status_code)
+                        if r.status_code not in (200,201,204):
+                            raise DiagnosticError('UPLOAD_FAILED', 'Upload HTTP error; reconcile saved batch before retry', http_status=r.status_code)
+                    m['upload_acknowledged_at'] = time.time()
+                    change_state(folder, m, 'submitted')
                 else:
-                    if digest(folder / 'source.pdf') != m['sha256']:
-                        raise RuntimeError('CACHE_DAMAGED: original PDF hash mismatch')
-                    run.stage('recovery_check')
-                    if m['state'] == 'failed':
-                        raise DiagnosticError('TASK_PREVIOUSLY_FAILED', 'Previous MinerU task failed; archive it before an explicitly linked retry')
-                    if m['state'] not in ('prepared','submission_unknown','upload_unknown','waiting-file','submitted'):
-                        raise DiagnosticError('CACHE_STATE_INVALID', 'Unknown cache state; no task submitted')
-                    if (recover or m['state'] != 'prepared') and not m.get('batch_id'):
-                        raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Submission state has no batch ID. Reconcile manually without repeating POST.', request_sent=False)
-                    if m['state'] in ('submission_unknown','upload_unknown','waiting-file') and not recover:
-                        raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Use --recover to query the saved batch; no automatic duplicate upload')
-                    if m.get('batch_id'):
-                        begin_query(folder, m)
-                    run.stage('credential')
-                    token = get_token()
-                    if not token:
-                        raise DiagnosticError('LOCAL_TOKEN_MISSING', 'MINERU_API_TOKEN is not configured; source preserved, no upload made', request_sent=False)
-                    diag.remember_secret(token)
-                    if not m.get('batch_id'):
-                        run.stage('submit')
-                        change_state(folder, m, 'submission_unknown')
-                        payload = {k:v for k,v in params.items() if k != 'is_ocr'}
-                        payload['files'] = [{'name':'source.pdf','data_id':key,'is_ocr':args.ocr}]
-                        try:
-                            data = api('POST', '/file-urls/batch', token, payload)
-                        except TokenRejected:
-                            change_state(folder, m, 'prepared')
-                            raise
-                        if not isinstance(data.get('batch_id'), str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', data['batch_id']):
-                            raise DiagnosticError('API_RESPONSE_INVALID', 'Missing or invalid batch ID; submission acceptance unknown')
-                        if any(secret in data['batch_id'] for secret in run.secrets):
-                            raise DiagnosticError('API_RESPONSE_INVALID', 'Batch ID contains credential material; submission acceptance unknown')
-                        m['batch_id'] = data['batch_id']
-                        change_state(folder, m, 'upload_unknown')
-                        run.stage('upload')
-                        if len(data.get('file_urls', [])) != 1:
-                            raise DiagnosticError('UPLOAD_FAILED', 'Invalid upload URL count; batch preserved for reconciliation', request_sent=False)
-                        with (folder / 'source.pdf').open('rb') as f:
-                            r = requests.put(safe_url(data['file_urls'][0]), data=f, timeout=(20, 180), allow_redirects=False)
-                            run.emit('http_response', http_status=r.status_code)
-                            if r.status_code not in (200,201,204):
-                                raise DiagnosticError('UPLOAD_FAILED', 'Upload HTTP error; reconcile saved batch before retry', http_status=r.status_code)
-                        m['upload_acknowledged_at'] = time.time()
-                        change_state(folder, m, 'submitted')
-                    else:
-                        run.emit('batch_resumed', recover=recover)
-                    row = poll_until_ready(folder, m, token, args.wait)
-                    if row is None:
-                        return {'state':'pending','cache_id':key,'batch_id':m['batch_id'],
-                                'resume':'Repeat the same command', **diag.query_summary(m)}
-                    finish_result(folder, m, row, args, run)
-                run.stage('project_index')
-                link_project(args.project, key, args.title)
-                run.stage('original')
-                return {'state':'done','cache_id':key,'batch_id':m.get('batch_id'),'directory':str(folder),
-                        **diag.query_summary(m, run.run_id),
-                        'original_pdf':original_pdf(folder,m),
-                        'markdown':[str(folder/p) for p in m['markdown']],
-                        'structured_json':[str(folder/p) for p in m['structured_json']],
-                        'page_anchors':'UNVERIFIED','semantic_quality':'NOT_ASSESSED'}
+                    run.emit('batch_resumed', recover=reconcile)
+                row = poll_until_ready(folder, m, token, args.wait)
+                if row is None:
+                    return {'state':'pending','cache_id':key,'batch_id':m['batch_id'],
+                            'resume':f'--resume {key}', **diag.query_summary(m)}
+                finish_result(folder, m, row, args, run, allow_external=not by_id)
+            run.stage('project_index')
+            link_project(args.project, key, args.title)
+            run.stage('original')
+            return {'state':'done','cache_id':key,'batch_id':m.get('batch_id'),'directory':str(folder),
+                    **diag.query_summary(m, run.run_id),
+                    'original_pdf':original_pdf(folder, m, allow_external=not by_id),
+                    'markdown':[str(cache_path(folder, p)) for p in m['markdown']],
+                    'structured_json':[str(cache_path(folder, p)) for p in m['structured_json']],
+                    'page_anchors':'UNVERIFIED','semantic_quality':'NOT_ASSESSED'}
+
+
+def ingest_for_cli(args):
+    result = ingest(args)
+    if result['state'] == 'done' and args.project and not args.reference_only:
+        try:
+            from library import register_pdf
+            result['library'] = register_pdf(Path(args.project).resolve(), Path(args.cache_root).resolve(),
+                                             result['cache_id'], args.title)
+        except Exception:
+            result['library_error'] = {
+                'category': 'LIBRARY_REGISTRATION_FAILED',
+                'message': 'Project library registration failed. The completed cache and project index are available.',
+            }
+    return result
+
+
+def resume_command(args):
+    try:
+        return ingest_for_cli(args)
+    except Exception as exc:
+        details = getattr(exc, 'safe_details', {})
+        raise ValueError(details.get('message', 'Could not resume the saved cache')) from None
+
+
+def add_commands(subparsers):
+    command = subparsers.add_parser('resume', help='Continue a saved MinerU batch by cache ID')
+    command.add_argument('resume', metavar='CACHE_ID')
+    command.add_argument('--wait', type=int, default=45, metavar='SECONDS')
+    command.add_argument('--redownload-result', action='store_true')
+    command.add_argument('--reference-only', action='store_true')
+    command.add_argument('--title', default='')
+    command.set_defaults(handler=resume_command)
 
 
 def main():
@@ -678,12 +771,14 @@ def main():
     p.add_argument('source', nargs='?', help='Local PDF or direct HTTPS PDF URL')
     p.add_argument('--original', metavar='CACHE_ID', help='Locate/recover the parsed original offline by cache ID')
     p.add_argument('--status', metavar='CACHE_ID', help='GET-only query of a saved batch; no PDF read, upload or result download')
+    p.add_argument('--resume', metavar='CACHE_ID', help='Continue a saved batch without fetching the source or uploading')
     p.add_argument('--archive-failed', metavar='CACHE_ID', help='Archive a confirmed failed cache offline, preserving all evidence')
     p.add_argument('--retry-from', metavar='ARCHIVE_NAME', help='Explicitly link a new submission to an archived failed attempt')
     p.add_argument('--redownload-result', action='store_true', help='Preserve an old ZIP before downloading again; never resubmit the task')
     p.add_argument('--project', help='Project root; defaults to no project index')
+    p.add_argument('--reference-only', action='store_true', help='With --project, update only the legacy index')
     p.add_argument('--title', default='')
-    p.add_argument('--language', default='en')
+    p.add_argument('--language', help='PDF language (default: en)')
     p.add_argument('--ocr', action='store_true')
     p.add_argument('--recover', action='store_true', help='Resume only a saved batch. Never submit or upload.')
     p.add_argument('--wait', type=int, default=45, metavar='SECONDS',
@@ -691,12 +786,25 @@ def main():
                         f'allow up to {WAITING_FILE_GRACE_SECONDS}s for waiting-file within this budget.')
     p.add_argument('--cache-root', default=os.environ.get('MINERU_CACHE_ROOT', str(DEFAULT_ROOT)))
     args = p.parse_args()
-    if sum(bool(v) for v in (args.source,args.original,args.archive_failed,args.status)) != 1:
-        p.error('Provide one PDF source, --status CACHE_ID, --original CACHE_ID or --archive-failed CACHE_ID')
-    if (args.retry_from or args.redownload_result) and not args.source:
-        p.error('Retry options require a PDF source')
+    if sum(v is not None for v in (args.source, args.original, args.archive_failed, args.status, args.resume)) != 1:
+        p.error('Provide one PDF source, --resume CACHE_ID, --status CACHE_ID, --original CACHE_ID or --archive-failed CACHE_ID')
+    if args.retry_from and (not args.source or args.redownload_result):
+        p.error('--retry-from requires a PDF source and cannot be combined with --redownload-result')
+    if args.redownload_result and not args.source and args.resume is None:
+        p.error('--redownload-result requires a PDF source or --resume CACHE_ID')
+    if args.resume is not None and (args.language is not None or args.ocr):
+        p.error('--resume uses the saved parsing parameters')
+    if args.language is None:
+        args.language = 'en'
     try:
-        result = query_status(args.cache_root,args.status) if args.status else archive_failed(args.cache_root,args.archive_failed) if args.archive_failed else resolve_original(args.cache_root,args.original) if args.original else ingest(args)
+        if args.status is not None:
+            result = query_status(args.cache_root, args.status)
+        elif args.archive_failed is not None:
+            result = archive_failed(args.cache_root, args.archive_failed)
+        elif args.original is not None:
+            result = resolve_original(args.cache_root, args.original)
+        else:
+            result = ingest_for_cli(args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as e:
         details = getattr(e, 'safe_details', {'category':'LOCAL_OPERATION_FAILED','message':'Operation failed; raw exception text suppressed'})

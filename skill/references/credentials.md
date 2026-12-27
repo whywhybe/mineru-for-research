@@ -1,0 +1,13 @@
+# Credentials and reminders
+
+On Windows, a sandbox process can read the credential file yet lack its user's DPAPI access. Use the approved credential-owning user context for the entire helper, including later status queries; never pass the decrypted Token between contexts. `require_escalated` is an execution approval mechanism, not proof of Windows administrator identity. Do not automatically escalate, change credential protection or replace a Token because of a local decryption error. `scripts/read-token.ps1` is private to the Python helper: never run it directly in a terminal, because its stdout carries the credential through a captured pipe.
+
+## Token replacement and one-shot reminder
+
+Never check expiry before parsing or on a daily schedule. Do not probe the API to test Token validity. Only an actual API authentication rejection triggers a replacement notice; other failures retain their own diagnosis. Existing cached results need no token.
+
+When configuring/replacing a Token, provide the local PowerShell command for scripts/configure-token.ps1; never request the secret in chat. Ask for the actual expiry date if unknown; do not infer it from credential-file timestamps. The configuration script prepares a secret-free reminder-request.json under LOCALAPPDATA/CodexMinerU. It does not schedule a task.
+
+After the user confirms configuration, proactively discover Codex automation_update and its list/read tools. Create a reminder only when the current user has authorized it; preserve existing authorization across replacements. The bundled request defaults to 09:00 Asia/Shanghai on the calendar day before expiry; confirm or adapt that time if the user wants a different schedule. Use the tool's supported one-shot scheduling schema, never an invented directive or daily polling. Update the previously recorded automation ID instead of duplicating it. Save the returned ID and scheduled date in token-metadata.json only after success. On replacement, reschedule the same reminder for the new expiry. If one-shot scheduling or the tool is unavailable, state that the reminder remains pending and provide the prepared date/prompt; do not edit Codex internal databases or claim it is scheduled. Do not silently substitute Windows Task Scheduler.
+
+The reminder only tells the user to create a replacement on MinerU and run the PowerShell configuration command. It must not call MinerU, decrypt the token, or inspect validity. Include the actual date in the task and retire the reminder after one notification. Read metadata only for token setup/reminder management, never in the paper ingestion path.

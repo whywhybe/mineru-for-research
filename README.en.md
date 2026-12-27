@@ -4,7 +4,7 @@
   <strong>English</strong> &nbsp;·&nbsp; <a href="README.md">简体中文</a>
 </p>
 
-**MinerU for Research** is a **Codex Skill** for reading research papers in PDF format. Use it to examine a method in detail, synthesize findings across papers, review a manuscript, and keep a separate literature index for each project.
+**MinerU for Research** is a **Codex Skill** for reading papers, searching project libraries, linking supplementary materials and tracing findings to their sources and versions.
 
 The skill uses MinerU’s official Precision API v4 in `vlm` mode to save Markdown, structured JSON, and figures locally. Formula and table recognition are enabled by default. If parsing fails, the skill reports the error without switching to the lightweight Agent API or plain-text extraction.
 
@@ -52,9 +52,30 @@ The reader defaults to English (`en`). Add `--language ch` for Chinese papers an
 
 When `state=done`, use `markdown` for the text, `structured_json` for tables and formulas, and `original_pdf` to verify citations. Save the returned `cache_id` for future lookups.
 
-With `--project`, the script records the title and cache ID in `literature/index.json`. Without it, the script skips project indexing. Codex writes task-specific notes, corrections, and the scope of reading to `literature/notes/`. Leave the raw results intact and retain the shared cache when deleting a project.
+With `--project`, the reader updates `literature/index.json` and creates a reading copy and `literature/library.json`. Add `--reference-only` for the index alone. Check `library_error` separately after a successful parse and retry registration from cache if needed. Keep manual notes in `literature/notes/`. Omit the project option to use only the global cache.
 
 The default cache is `~/Documents/Codex/MinerU-Library`. In descending order of priority, the reader uses `--cache-root`, `MINERU_CACHE_ROOT`, the `cache_root` entry in `config.json` next to `SKILL.md`, then the default. Keep this local configuration out of version control.
+
+## Project literature libraries
+
+Start with `lookup` for an existing paper. Use `plan` to preview a legacy index without writing. After reviewing any gaps, use `import` for the selected materials. Replace `PROJECT`, `CACHE_ID` and `ENTRY` with the project root, cache identifier and returned entry identifier. The following examples run from the repository root.
+
+```sh
+python -B skill/scripts/library.py --project PROJECT lookup "Paper title"
+python -B skill/scripts/library.py --project PROJECT plan
+python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
+python -B skill/scripts/library.py --project PROJECT search "Theorem 1" --limit 5
+python -B skill/scripts/library.py --project PROJECT read ENTRY --page 4
+python -B skill/scripts/library.py --project PROJECT record ENTRY --question "Assumptions" --finding "See Theorem 1" --pending "Verify appendix"
+```
+
+- [Project setup](skill/references/library.md) covers `reference`, `reading` and `archive`. The default `reading` copy retains the PDF text, content list and referenced images. Keep the shared cache for recovery. Review the project’s Git and backup rules before sharing.
+- [Discovery](skill/references/discovery.md) supports precise line, block and parsed-page locations. Use `reindex` for optional local SQLite FTS5 indexing, `--also` to include named projects and `--semantic` for local term co-occurrence. No model downloads or background services are required.
+- [Reading history](skill/references/evidence.md) covers `alias`, `collection`, `record` and `history`. Separate versions, findings, unresolved questions and actual verification. Parsed pages still require checking against the original.
+- [Local formats](skill/references/formats.md) describes `add` for Markdown, LaTeX, BibTeX, XML, HTML, code, spreadsheets, Word, PowerPoint, EPUB and images. Native readers preserve source locations. Images provide metadata and the original for inspection, without automatic OCR.
+- [Migration](skill/references/portability.md) covers `zotero` for offline JSON matching, `export` for selected materials and `verify` for the relocated copy. The default export omits private text and reading history. Review attachments and permissions before sharing anything.
+
+Library queries work offline. You can continue a saved parsing job with `python skill/scripts/reader.py --resume CACHE_ID` without fetching the source again. An unfinished remote job still needs network access and a Token. See [batch recovery](skill/references/resume.md).
 
 ## Uploads, polling, and resuming a batch
 
@@ -107,7 +128,7 @@ Logs include timing in UTC, processing stages, state changes, cache, batch and a
 - Check your **API token and permissions** if the MinerU API returns HTTP 401/403 or `A0202`/`A0211`. A storage URL returning 401/403 does not establish that the API token was rejected.
 - For **rate limits, server errors, or failed tasks**, record the observed state and error. A successful retry cannot establish the original cause.
 - If **submission or upload is uncertain**, preserve the task. Use `--recover` with a saved batch ID to avoid repeating a POST or PUT. Reconcile the task manually if the ID is missing.
-- If **downloading or extracting a result fails**, keep partial downloads and the old ZIP. To download the result again before local processing completes, add `--recover --redownload-result` to the original command. The reader preserves the old ZIP under `artifacts/` and stops if extracted output conflicts. Using `--redownload-result` alone can start a new upload on a cache miss. It does not force a refresh of a completed cache.
+- If **downloading or extracting a result fails**, keep partial downloads and the old ZIP. To download the result again before local processing completes, add `--recover --redownload-result` to the original command. The reader preserves the old ZIP under `artifacts/` and stops if extracted output conflicts. The `--redownload-result` flag requires a matching saved batch. It never creates a new upload or refreshes a completed cache.
 
 If only `--status` reported remote failure, use the original command with `--recover` to record it locally. Once the local state is `failed`, archive the attempt offline before starting a new one. Replace `ARCHIVE_NAME` with the returned `retry_from` value. The example assumes the original job used the default language and OCR settings.
 
@@ -136,7 +157,7 @@ On Windows, the configuration script can prepare a one-time reminder request for
 python -m unittest discover -s skill/scripts -p "test_*.py"
 ```
 
-This version passed 68 offline tests and skill format validation. Tests cover upload confirmation, grace-period expiry, short waits, duplicate submission and upload prevention, single status checks, original PDF recovery, log redaction, and retries after failure.
+Offline tests cover upload and recovery, cache integrity, project registration, search and reading, evidence revisions, native locations and migration verification.
 
 A live test with a one-page synthetic PDF observed `waiting-file → pending → running → done` with one batch and one upload. After a change to the short-wait cutoff, offline checks used a simulated clock, the observed sequence, and the returned ZIP.
 
