@@ -20,8 +20,8 @@
 需要 Python 3.10+。
 
 ```sh
-git clone https://github.com/whywhybe/codex-mineru-paper-reader.git
-cd codex-mineru-paper-reader
+git clone https://github.com/whywhybe/mineru-for-research.git
+cd mineru-for-research
 python -m pip install -r requirements.txt
 ```
 
