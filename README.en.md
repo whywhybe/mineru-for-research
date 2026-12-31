@@ -82,7 +82,10 @@ The Windows setup script can prepare a one-time reminder request for 09:00 Asia/
 
 </details>
 
-## From a paper to a project library
+## Command-line guide (optional)
+
+<details>
+<summary>Run the scripts manually to parse papers, manage a project library, and track reading progress</summary>
 
 You can use the prompts above directly in Codex. To run the commands yourself, start in the cloned repository root. For a packaged installation, start in the installed folder and replace `skill/scripts/` with `scripts/`. Replace `PROJECT` with an existing project root and quote paths that contain spaces.
 
@@ -144,6 +147,8 @@ The default cache is `~/Documents/Codex/MinerU-Library`. In order of precedence,
 - **Versions and evidence.** Give a paper an `alias` and group papers by topic with `collection`. Use `record` to save findings, line references, content blocks, and a snapshot of a collection. Revise a record with `--supersedes` and review past findings and version warnings with `history --all`.
 - **Local materials.** Use `add` for Markdown, LaTeX, BibTeX, HTML, XML, JATS, code, CSV, JSON, XLSX, DOCX, PPTX, EPUB, images, and more. Look up source lines and spreadsheet cells without running code or recalculating formulas. Standalone images retain their originals and metadata without automatic OCR.
 - **Link and export.** Use `zotero` to match a local export by item key or DOI. By default, `export` includes only catalog metadata and related lists. Use `--portable` for supported reading files and `--originals` for registered, hash-verified originals. Include reading evidence with `--portable --with-evidence`. If a record says you checked the original, also add `--originals` and keep that file available. Run `verify` after migration, review omissions, and check content and permissions before sharing.
+
+</details>
 
 </details>
 

@@ -82,7 +82,10 @@ Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次�
 
 </details>
 
-## 从一篇论文到项目文献库
+## 手动命令行操作指南（可选）
+
+<details>
+<summary>展开查看如何用命令行解析论文、管理项目文献库和记录阅读进度</summary>
 
 在 Codex 里可以直接使用上面的提问方式。手动运行时，以下命令以克隆仓库的根目录为起点。使用安装包时，请进入安装目录，将 `skill/scripts/` 换成 `scripts/`。把 `PROJECT` 换成已有的项目根目录，路径含空格时加引号。
 
@@ -144,6 +147,8 @@ python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
 - **版本与证据**。用 `alias` 给论文加别名，`collection` 整理专题文献。`record` 可保存结论、行号、内容块和当时的文献集合。用 `--supersedes` 修订记录，`history --all` 查看历次判断和版本变化提示。
 - **本地材料**。`add` 支持 Markdown、LaTeX、BibTeX、HTML、XML、JATS、代码、CSV、JSON、XLSX、DOCX、PPTX、EPUB 和图片等。可以定位到代码行或工作表单元格，但不会运行代码或重算公式。独立图片保留原件并提取元数据，不自动做 OCR。
 - **关联与导出**。`zotero` 按条目键或 DOI 匹配本地导出文件。`export` 默认仅导出目录等元数据。用 `--portable` 加入可迁移的阅读材料，用 `--originals` 加入已登记并通过校验的原件。用 `--portable --with-evidence` 一并导出阅读证据。若记录了原件已核验，还须加 `--originals` 并保留对应原件。迁移后运行 `verify`，核对遗漏清单，分享前检查内容与授权。
+
+</details>
 
 </details>
 
