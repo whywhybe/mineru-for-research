@@ -85,7 +85,7 @@ Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次�
 ## 手动命令行操作指南（可选）
 
 <details>
-<summary>展开查看如何用命令行解析论文、管理项目文献库和记录阅读进度</summary>
+<summary>展开查看论文解析、文献库管理、阅读记录、任务续查与原文恢复命令</summary>
 
 在 Codex 里可以直接使用上面的提问方式。手动运行时，以下命令以克隆仓库的根目录为起点。使用安装包时，请进入安装目录，将 `skill/scripts/` 换成 `scripts/`。把 `PROJECT` 换成已有的项目根目录，路径含空格时加引号。
 
@@ -150,9 +150,7 @@ python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
 
 </details>
 
-</details>
-
-## 恢复任务与原文
+### 恢复任务与原文
 
 已有批次时，沿用原缓存根目录和项目选项，把 `CACHE_ID` 换成保存的缓存标识。`--resume` 会继续查询并在结果就绪时下载，不会再次上传 PDF。查询未结束的远端任务需要网络和 Token。详见[批次恢复](skill/references/resume.md)。
 
@@ -252,6 +250,8 @@ python -B skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/ca
 ```
 
 重试时沿用同一 PDF 和解析参数，包括原命令使用的 `--language` 和 `--ocr`。归档会保留失败缓存、清单和日志。新尝试记录旧批次及清单哈希。详细操作见 [诊断与恢复说明](skill/references/diagnostics.md)。
+
+</details>
 
 </details>
 

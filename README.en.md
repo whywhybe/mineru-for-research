@@ -85,7 +85,7 @@ The Windows setup script can prepare a one-time reminder request for 09:00 Asia/
 ## Command-line guide (optional)
 
 <details>
-<summary>Run the scripts manually to parse papers, manage a project library, and track reading progress</summary>
+<summary>Parse papers, manage libraries, track reading progress, resume tasks, and recover original PDFs</summary>
 
 You can use the prompts above directly in Codex. To run the commands yourself, start in the cloned repository root. For a packaged installation, start in the installed folder and replace `skill/scripts/` with `scripts/`. Replace `PROJECT` with an existing project root and quote paths that contain spaces.
 
@@ -150,9 +150,7 @@ The default cache is `~/Documents/Codex/MinerU-Library`. In order of precedence,
 
 </details>
 
-</details>
-
-## Recover a task or an original PDF
+### Recover a task or an original PDF
 
 For an existing batch, keep the original cache root and project options. Replace `CACHE_ID` with the saved identifier. Use `--resume` to continue polling and download the result when ready without uploading the PDF again. Checking an unfinished remote job requires network access and a token. See [Batch recovery](skill/references/resume.md).
 
@@ -252,6 +250,8 @@ python -B skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/ca
 ```
 
 Keep the original PDF and parsing settings, including the same `--language` and `--ocr` flags. The archive retains the failed cache, manifest, and logs. The new attempt references the old batch and manifest hash. See [Diagnostics and recovery](skill/references/diagnostics.md).
+
+</details>
 
 </details>
 
