@@ -4,28 +4,53 @@
   <a href="README.en.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
-**MinerU for Research** 是一个面向科研阅读的 **Codex Skill**。用它精读论文、检索项目文献、关联补充材料，并追溯结论的出处与版本。
+**MinerU for Research** 是一款面向科研阅读的 **Codex Skill**。用它精读论文、对照代码与实验数据，把结论和出处留在项目文献库里。下次打开项目，你可以查到上次读的是哪一版、读到了哪里，还有哪些问题没核实。
 
-它通过 MinerU 官方精准解析 API v4 的 `vlm` 模式将 PDF 转为本地 Markdown、结构化 JSON 和图片。默认启用公式和表格识别，解析失败时会报告错误，不会改用 Agent 轻量接口或纯文本提取。
+- **一次解析，跨项目复用**。只要 PDF 内容和解析参数一致，各项目就能共享已校验的解析结果，分别管理文献、笔记和阅读进度。
+- **引用可追溯到原始版本**。即使本地 PDF 被替换，只要已校验的缓存完整，仍可离线找回当时解析的原件。
+- **近零依赖**。本地建库、检索和续读只用 Python 标准库，无需下载模型、部署向量数据库或运行后台服务。
 
-## 功能
+[下载 v0.1.0 安装包](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [更新记录与校验值](CHANGELOG.md) · [查看工作流](skill/SKILL.md)
 
-- 接收本地 PDF 或直接指向 PDF 的 HTTPS 链接。如果提供标题、DOI 或论文介绍页，Codex 会先寻找有权访问的 PDF，核对标题、作者和版本。
-- 不同项目可以复用同一份解析结果，前提是 PDF 内容和解析参数一致。
-- 保存批次信息，支持单次状态查询、原批次续查和下载文件的完整性校验。
-- 为每个项目分别维护文献索引和阅读笔记，原始解析结果保持不变。
-- 只要已核验的缓存完整，即使本地文件发生变化，也能离线找回解析时的原版 PDF。
-- 解析器运行时生成脱敏日志，记录处理阶段、HTTP 状态和 MinerU 返回的错误信息。
+## 主要功能
 
-**上传前请确认你有权将论文发送给 MinerU。** 新建解析任务会上传 PDF，请遵守保密要求和仅限本地处理的约定。
+| 科研任务 | 主要用途 |
+| --- | --- |
+| [解析论文](skill/references/operations.md) | 用 MinerU 官方精准解析 API v4 处理获准上传的 PDF。将 Markdown、结构化 JSON 和图片保存在本地，方便核对公式、表格与原图。 |
+| [建立项目文献库](skill/references/library.md) | 把预印本、发表版、附录和代码归到同一篇论文下。每份材料保留独立版本和条目标识，可按别名查找或按主题分组。 |
+| [检索与续读](skill/references/discovery.md) | 在正文、笔记和阅读记录中检索，按行、解析页或内容块续读。做综述时可指定其他项目一起搜索。 |
+| [追溯研究结论](skill/references/evidence.md) | 把结论关联到具体版本和原文位置，区分作者主张、自己的推导和复现实验。查看历史记录时可发现版本变化或引用文件缺失。 |
+| [核对补充材料](skill/references/formats.md) | 对照代码行、电子表格单元格或幻灯片备注核查论文中的结果。支持本地导入 LaTeX、Word、Excel、PowerPoint、EPUB 等格式。 |
+| [关联与迁移](skill/references/portability.md) | 离线匹配 Zotero 导出的 JSON，按需导出选定文献，迁移后校验文件并查看缺失项。 |
+
+## 在 Codex 里试试
+
+**精读证明**
+
+> 用 `$mineru-for-research` 读 `paper.pdf` 的定理 1。逐条说明每个假设在附录证明的哪一步用到，标出原文位置，把尚未核实的步骤记下来。
+
+**写文献综述**
+
+> 用 `$mineru-for-research` 搜索项目文献库。哪些论文要求数据独立同分布，哪些放宽了这个假设？按论文版本列出原文依据，把你的推断单独列出。
+
+**复审修订稿**
+
+> 用 `$mineru-for-research` 找出上次审稿留下的待核问题。对照修订稿和 `results.xlsx`，核对表 2 的数值，记录工作表和单元格，保留上一版的判断。
 
 ## 安装
 
-[下载 v0.1.0 安装包](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [更新记录与校验值](CHANGELOG.md)
+使用 Python 3.10 或更高版本。解压[安装包](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip)，将 `mineru-for-research` 文件夹放入 Codex 技能目录。升级前请备份旧目录并保留本机 `config.json`。
 
-使用安装包时，解压后将 `mineru-for-research` 文件夹放入 Codex 技能目录。升级前备份旧目录并保留本机 `config.json`。也可按下方命令从源码安装。
+如果设置了 `CODEX_HOME`，安装路径为 `$CODEX_HOME/skills/mineru-for-research`。打开该目录应直接看到 `SKILL.md`、`scripts/` 和 `references/`。安装不会改写全局指令。
 
-需要 Python 3.10 或更高版本。请在运行脚本的 Python 环境中安装 `requests`。
+如果只用**本地文献库**，无需额外安装 Python 包或配置 MinerU Token。运行 PDF 脚本 `reader.py` 还需在同一 Python 环境中安装 `requests`。
+
+```sh
+python -m pip install requests
+```
+
+<details>
+<summary>从源码安装</summary>
 
 ```sh
 git clone https://github.com/whywhybe/mineru-for-research.git
@@ -33,59 +58,105 @@ cd mineru-for-research
 python -m pip install -r requirements.txt
 ```
 
-将仓库中的 `skill/` 整个文件夹复制到 Codex 的技能目录，并将副本重命名为 `mineru-for-research`。更新已有安装前先备份。如果配置了 `CODEX_HOME`，安装目标为 `$CODEX_HOME/skills/mineru-for-research`。该目录下应直接包含 `SKILL.md`、`scripts/` 和 `references/`。
+将仓库里的整个 `skill/` 目录复制到 Codex 技能目录，把副本重命名为 `mineru-for-research`。
 
-在本机配置 MinerU 精准解析 API 的 Token。不要把 Token 发到聊天、写入命令参数或提交到仓库。
+</details>
 
-- **Windows 用户**可以在自己的 PowerShell 窗口中，从安装后的技能目录运行 `scripts/configure-token.ps1`。按提示输入 Token，脚本会用 DPAPI 为当前用户加密保存。
-- **所有平台**都可以通过本机环境或秘密管理工具提供 `MINERU_API_TOKEN`。非空环境变量优先于 Windows 加密凭据。
+### 配置云端 PDF 解析
 
-更换 Token 时，在同一 Windows 账户下重新运行 `scripts/configure-token.ps1`。如果进程已经设置 `MINERU_API_TOKEN`，请更新该变量的来源，或取消覆盖后再使用加密凭据。无需把密钥交给 Codex。
+**新建解析任务会将 PDF 上传至 MinerU。** 仅在有权上传时使用。受保密或仅限本地处理约束的材料，请使用已有的可靠 Markdown、LaTeX 或本地解析结果。
 
-## 使用
+- 在**所有平台**上，均可通过本机环境或密钥管理工具设置 `MINERU_API_TOKEN`。非空值优先于 Windows 加密凭据。
+- **Windows** 用户也可在自己的 PowerShell 窗口中进入安装目录，运行 `.\scripts\configure-token.ps1`。按提示输入 Token，脚本会用 DPAPI 为当前用户加密保存。
 
-可以直接在 Codex 中提出具体的阅读问题。
+不要把 Token 发到聊天、写进命令参数或提交到仓库。读取已完成的本地结果无需 Token。
 
-> 用 `$mineru-for-research` 阅读 `paper.pdf`。定理 1 需要哪些假设？请核对附录中的证明，并记录实际读过的章节。
+<details>
+<summary>Windows 凭据、Token 更换与到期提醒</summary>
 
-也可以从克隆仓库的根目录运行解析脚本。若使用已安装的副本，将 `skill/scripts/reader.py` 替换为安装目录下 `scripts/reader.py` 的路径。
+在 Windows 的 Codex 沙箱中使用 DPAPI 时，从首次联网解析到后续查询，都要经正常审批，在保存凭据的用户环境中运行完整的 `reader.py` 命令。沿用同一缓存根目录。脚本不会自行提权。详见[凭据说明](skill/references/credentials.md)。
+
+更换 Token 时，更新 `MINERU_API_TOKEN` 的来源，或取消该变量的覆盖，在原 Windows 账户下重新运行 `.\scripts\configure-token.ps1`。脚本不会额外请求 API 来探测有效期。
+
+Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次提醒请求。实际创建提醒需要用户授权和可用的调度工具。详见[配置与操作](skill/references/operations.md)。
+
+</details>
+
+## 从一篇论文到项目文献库
+
+在 Codex 里可以直接使用上面的提问方式。手动运行时，以下命令以克隆仓库的根目录为起点。使用安装包时，请进入安装目录，将 `skill/scripts/` 换成 `scripts/`。把 `PROJECT` 换成已有的项目根目录，路径含空格时加引号。
+
+### 解析并入库
 
 ```sh
-python skill/scripts/reader.py "/path/to/paper.pdf" --project "/path/to/research-project" --title "Paper title"
+python -B skill/scripts/reader.py "paper.pdf" --project PROJECT --title "Paper title"
 ```
 
-默认语言为英文（`en`）。中文文献加 `--language ch`，扫描件需要 OCR 时加 `--ocr`。脚本接收本地 PDF 或 HTTPS PDF 直链，文件上限为 200 MiB。
+脚本接收本地 PDF 或 HTTPS 直链，文件上限为 200 MiB。只有标题、DOI 或论文介绍页时，可请 Codex 先找有权访问的 PDF，核对标题、作者和版本。
 
-返回 `state=done` 后，可通过 `markdown` 阅读正文，通过 `structured_json` 查看表格和公式结构，通过 `original_pdf` 核对引用。请保留返回的 `cache_id`，方便后续查找。
+默认使用 `vlm` 模式，启用公式和表格识别。默认语言为英文（`en`），中文文献加 `--language ch`，扫描件需要 OCR 时加 `--ocr`。解析失败会报告错误，不会静默改用 Agent 轻量接口或纯文本提取。
 
-传入 `--project` 时，脚本会更新 `literature/index.json` 并生成项目阅读副本和 `literature/library.json`。仅登记索引可加 `--reference-only`。解析完成后另查 `library_error`，登记失败可从缓存重新导入。手写笔记保留在 `literature/notes/`。省略项目参数时只处理全局缓存。
+- **查看结果**。`state=done` 表示解析文件就绪。用 `markdown` 读正文，用 `structured_json` 查看结构，对照图片和 `original_pdf` 核查公式、表格和页码。保存返回的 `cache_id`。
+- **确认入库**。`--project` 会更新 `literature/index.json`，默认生成项目阅读副本并登记到 `literature/library.json`。检查 `library` 和 `library_error`，入库失败可从缓存导入，无需重新上传。
+- **初筛时可以只登记索引**。在 `--project` 后加上 `--reference-only`，仅更新旧版索引。省略项目参数则只使用全局缓存。
 
-默认缓存目录为 `~/Documents/Codex/MinerU-Library`。路径优先级从高到低依次为 `--cache-root`、`MINERU_CACHE_ROOT`、`SKILL.md` 同目录下 `config.json` 中的 `cache_root`、默认目录。本机配置不纳入版本控制。
+### 检索、精读和记录
 
-## 项目文献库
-
-查找已读文献先用 `lookup`。旧库可以先用 `plan` 只读预览，检查缺口后再用 `import` 导入选定材料。将 `PROJECT`、`CACHE_ID` 和 `ENTRY` 分别替换为项目根目录、缓存标识和返回的条目标识。以下示例在仓库根目录运行。
+先用 `lookup` 查找论文。从目标版本的 PDF 匹配结果中复制 `work` 和 `entry`，分别替换 `WORK` 和 `ENTRY`。下面的例子将本地附录关联到论文，检索定理并阅读对应的解析页，再记下待核问题。请根据实际材料调整文件名、页码和阅读范围。
 
 ```sh
 python -B skill/scripts/library.py --project PROJECT lookup "Paper title"
-python -B skill/scripts/library.py --project PROJECT plan
-python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
+python -B skill/scripts/library.py --project PROJECT add appendix.tex --work WORK --role supplement
 python -B skill/scripts/library.py --project PROJECT search "Theorem 1" --limit 5
 python -B skill/scripts/library.py --project PROJECT read ENTRY --page 4
-python -B skill/scripts/library.py --project PROJECT record ENTRY --question "Assumptions" --finding "See Theorem 1" --pending "Verify appendix"
+python -B skill/scripts/library.py --project PROJECT record ENTRY --question "Where is bounded variance used?" --scope "Theorem 1" --pending "Check appendix"
+python -B skill/scripts/library.py --project PROJECT history --work WORK --pending
 ```
 
-- [项目设置](skill/references/library.md)介绍 `reference`、`reading` 和 `archive`。默认的 `reading` 副本保存 PDF 正文、内容列表和引用图片。保留全局缓存以便恢复原件，分享前检查项目的 Git 跟踪与备份规则。
-- [检索与续读](skill/references/discovery.md)支持定位行段、内容块和解析页。按需运行 `reindex` 建立本机 SQLite FTS5 索引。用 `--also` 指定其他项目，用 `--semantic` 根据本地词语共现扩展查询。无需下载模型或运行后台服务。
-- [阅读历史](skill/references/evidence.md)介绍 `alias`、`collection`、`record` 和 `history`。分别记录版本、发现、待核问题和实际核验范围。引用解析页前仍须对照原件。
-- [本地格式](skill/references/formats.md)介绍如何用 `add` 加入 Markdown、LaTeX、BibTeX、XML、HTML、代码、表格、Word、PowerPoint、EPUB 和图片。读取时保留原生位置。图片提供元数据和供查看的原件，不自动做 OCR。
-- [迁移与关联](skill/references/portability.md)介绍如何用 `zotero` 离线匹配导出的 JSON，用 `export` 导出选定材料，用 `verify` 复验迁移副本。默认导出不含私有正文和阅读历史，分享前请审查附件与权限。
+以上文献库操作均可离线进行。`--page` 指 MinerU 解析页，引用页码前请核对同一版本的原始 PDF。解析完成、实际读过、复核过证明和复现过实验应分别记录。
 
-查库可完全离线。续查已有解析任务可以用 `python skill/scripts/reader.py --resume CACHE_ID`，无需重新获取来源文件。未结束的远端任务仍需网络和 Token。详见[批次恢复](skill/references/resume.md)。
+<details>
+<summary>导入旧索引、选择存储方式与管理缓存</summary>
 
-在 Windows 的 Codex 沙箱中使用 DPAPI 时，从首次需要联网解析或查询批次开始，就通过正常审批在保存凭据的用户环境中运行完整的 `reader.py` 命令。后续查询沿用同一环境和缓存根目录。脚本不会自行提权。查库、读取已完成的本地结果和 `--original` 无需凭据。详见[凭据说明](skill/references/credentials.md)。
+用 `plan` 只读预览旧索引和缺失项。确认后把 `CACHE_ID` 换成目标文献的 `cache_id`，仅导入选中的材料。修复入库失败时，也可用 `plan --only CACHE_ID` 单独检查。
 
-## 上传、轮询与续查
+```sh
+python -B skill/scripts/library.py --project PROJECT plan
+python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
+```
+
+| 存储模式 | 项目内保留的 PDF 材料 |
+| --- | --- |
+| `reference` | 仅元数据，无法检索正文。 |
+| `reading`（默认） | Markdown 全文、内容列表和引用的图片。 |
+| `archive` | 在阅读副本基础上，加入经哈希校验的原始 PDF 及可用的图片和结构化 JSON。 |
+
+用 `--mode` 选择导入模式。手写笔记放在 `literature/notes/`，保留原始解析文件和全局缓存。分享或备份前检查项目的 Git 跟踪规则。
+
+默认缓存目录为 `~/Documents/Codex/MinerU-Library`。覆盖默认值的设置按优先级从高到低依次为 `--cache-root`、`MINERU_CACHE_ROOT`、`SKILL.md` 同目录下 `config.json` 中的 `cache_root`。本机配置请勿提交到仓库。
+
+</details>
+
+<details>
+<summary>跨项目检索、版本追踪与多格式阅读</summary>
+
+- **检索与续读**。`search` 默认只查当前项目。用 `--also` 指定其他项目，`--semantic` 根据本地词语共现扩展查询。可用 `reindex` 增量更新 SQLite FTS5 全文索引。`read` 支持按行、内容块或原始位置读取，用 `read --resume TOKEN` 继续上次读取，其中 `TOKEN` 是返回的续读标记。
+- **版本与证据**。用 `alias` 给论文加别名，`collection` 整理专题文献。`record` 可保存结论、行号、内容块和当时的文献集合。用 `--supersedes` 修订记录，`history --all` 查看历次判断和版本变化提示。
+- **本地材料**。`add` 支持 Markdown、LaTeX、BibTeX、HTML、XML、JATS、代码、CSV、JSON、XLSX、DOCX、PPTX、EPUB 和图片等。可以定位到代码行或工作表单元格，但不会运行代码或重算公式。独立图片保留原件并提取元数据，不自动做 OCR。
+- **关联与导出**。`zotero` 按条目键或 DOI 匹配本地导出文件。`export` 默认仅导出目录等元数据。用 `--portable` 加入可迁移的阅读材料，用 `--originals` 加入已登记并通过校验的原件。用 `--portable --with-evidence` 一并导出阅读证据。若记录了原件已核验，还须加 `--originals` 并保留对应原件。迁移后运行 `verify`，核对遗漏清单，分享前检查内容与授权。
+
+</details>
+
+## 恢复任务与原文
+
+已有批次时，沿用原缓存根目录和项目选项，把 `CACHE_ID` 换成保存的缓存标识。`--resume` 会继续查询并在结果就绪时下载，不会再次上传 PDF。查询未结束的远端任务需要网络和 Token。详见[批次恢复](skill/references/resume.md)。
+
+```sh
+python -B skill/scripts/reader.py --resume CACHE_ID --project PROJECT --title "Paper title"
+```
+
+<details>
+<summary>上传后仍在等待，或只想查一次状态</summary>
 
 上传返回 HTTP 200、201 或 204 后，MinerU 仍可能短暂返回 `waiting-file`。脚本从上传确认时起给出 **15 秒宽限期**，通常每 5 秒查询一次原批次。重复运行不会重置宽限期。进入 `pending`、`running` 或 `converting` 后，脚本继续正常轮询。
 
@@ -101,23 +172,31 @@ python -B skill/scripts/library.py --project PROJECT record ENTRY --question "As
 
 `--recover` 会读取本地 PDF 或重新获取来源 URL 的内容以匹配缓存，可下载已就绪的结果，不创建新批次或重新上传 PDF。
 
-**尚未创建批次时**，若凭据错误或明确的 API 鉴权拒绝让缓存停在 `prepared`，可使用错误里的 `cache_id` 提交已保存的原文。沿用原来的 `--cache-root`、项目、标题和登记选项。以下命令**会创建批次并上传 PDF**，无需重新下载来源网址。
-
-```sh
-python skill/scripts/reader.py --submit-prepared CACHE_ID --cache-root "/path/to/cache"
-```
-
-脚本会在锁内核对清单、解析参数和 `source.pdf` 哈希，复用原语言和 OCR 设置。已有批次、可能已提交、出现上传记录或快照损坏时都会停止。`--submit-prepared` 不可与来源、`--language`、`--ocr`、`--resume`、`--recover` 或重试选项混用。已有批次时始终优先用 `--resume CACHE_ID`，该命令不会再次上传。
-
 如果只想查看状态，无需获取原文或解析结果，可将下方的 `CACHE_ID` 替换为已保存的缓存标识，沿用原缓存根目录。
 
 ```sh
-python skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache"
+python -B skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache"
 ```
 
 `--status` 需要 Token，最多发一次 GET，记录查询结果并保留本地处理状态。`state=queried` 表示查询成功，远端状态及观察时间见 `current_remote_state` 和 `last_successful_query_at`。查询失败时，`last_known_remote_state` 仅表示历史状态。远端已完成时，用 `--resume CACHE_ID` 下载结果。
 
-## 原文保留与离线恢复
+</details>
+
+<details>
+<summary>凭据问题解决后，首次提交已保存的 PDF 快照</summary>
+
+只有在凭据错误或明确的 API 鉴权拒绝导致 `state=prepared`、确认尚未创建批次且已获上传授权时，才使用下方命令。它**会创建批次并上传 PDF**。沿用原 `--cache-root`、项目、标题和登记选项。若提交状态不明且没有批次 ID，先在服务端人工核对。
+
+```sh
+python -B skill/scripts/reader.py --submit-prepared CACHE_ID --project PROJECT --title "Paper title"
+```
+
+脚本会核对清单、解析参数和 `source.pdf` 哈希，复用原语言和 OCR 设置。已有批次、可能已提交、有上传记录或快照损坏时都会停止。`--submit-prepared` 不可与来源、`--language`、`--ocr`、`--resume`、`--recover` 或重试选项混用。
+
+</details>
+
+<details>
+<summary>原文件被移动或修改，如何离线找回解析时的版本</summary>
 
 解析期间保留原文快照。完成后，只有结果 ZIP 内 PDF 与输入的 SHA-256 完全一致，才清理重复副本。
 
@@ -130,12 +209,15 @@ python skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache"
 如果原文件已移动、改变或丢失，可以从已完成且通过完整性校验的缓存中找回原件。
 
 ```sh
-python skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cache"
+python -B skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cache"
 ```
 
 命令返回 `original_pdf` 路径，必要时从已核验的 ZIP 恢复原文。整个过程离线完成，无需读取 Token，也不会覆盖用户当前的文件。已完成的历史缓存不会批量清理。真实样例中曾有 ZIP 内的 PDF 与上传文件字节不同，因此无法保证每次都能去重。
 
-## 失败诊断与恢复
+</details>
+
+<details>
+<summary>排查凭据与下载错误，归档失败任务并重试</summary>
 
 命令输出和清单文件中的 `diagnostic_log` 指向本次日志。日志通常位于 `<cache-root>/logs/<cache_id>/<run_id>.jsonl`，识别输入前位于 `logs/unassigned/`。清单还保留 `last_error`、`remote_error` 和历次日志的位置。
 
@@ -160,36 +242,26 @@ python skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cache"
 如果只有 `--status` 显示远端任务失败，先用 `--resume CACHE_ID` 让脚本记录本地失败状态。确认本地状态为 `failed` 后，先离线归档旧尝试，再显式关联重试。用归档命令返回的 `retry_from` 值替换 `ARCHIVE_NAME`。下例假定原任务使用默认语言和 OCR 设置。
 
 ```sh
-python skill/scripts/reader.py --archive-failed CACHE_ID --cache-root "/path/to/cache"
-python skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/cache" --retry-from ARCHIVE_NAME
+python -B skill/scripts/reader.py --archive-failed CACHE_ID --cache-root "/path/to/cache"
+python -B skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/cache" --retry-from ARCHIVE_NAME
 ```
 
 重试时沿用同一 PDF 和解析参数，包括原命令使用的 `--language` 和 `--ocr`。归档会保留失败缓存、清单和日志。新尝试记录旧批次及清单哈希。详细操作见 [诊断与恢复说明](skill/references/diagnostics.md)。
 
-## 工作流范围
+</details>
 
-本技能负责普通对话、PDF 技能及 ARS 工作流中由 Codex 控制的 PDF 阅读步骤。远端插件可能使用自己的解析器。后续工作流仍须核对来源，引用具体页码前应对照原 PDF。解析完成只表示文件已就绪，需另行记录实际阅读范围并核查公式、表格和结论。
+## 适用范围与验证
 
-如需默认启用，可在自己的工作规则中明确要求 Codex 在实质阅读科研 PDF 且需要解析时优先使用本技能，失败时报告原因，不静默切换解析方式。仅查询元数据、创建 PDF 或已有可靠 Markdown、LaTeX 时可以跳过解析。安装本仓库不会改写全局规则。
+本技能可用于普通 Codex 对话、PDF 技能和 ARS 工作流中由 Codex 控制的阅读步骤。远端插件可能使用自己的解析器。如需默认启用，可在自己的指令中要求 Codex 在科研 PDF 需要解析时优先使用本技能，并保留后续的来源与引用核查。仅查元数据、创建 PDF 或已有可靠文本时可跳过解析。
 
-## Token 与提醒
-
-脚本不会定期或在调用前额外请求 API 来检查 Token 是否过期。只有 API 实际拒绝鉴权时才会提示更换 Token。读取已完成的本地解析结果无需 Token。
-
-Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次提醒请求，但不会实际创建定时任务。提醒需用户授权及可用的调度工具；没有工具时保持待创建状态。详见 [操作说明](skill/references/operations.md)。
-
-## 验证与已知边界
+离线测试覆盖上传与恢复、缓存完整性、项目入库、检索与续读、版本证据、多格式定位和迁移校验。在仓库根目录运行测试。
 
 ```sh
 python -m unittest discover -s skill/scripts -p "test_*.py"
 ```
 
-离线测试覆盖上传与恢复、缓存完整性、项目入库、检索与续读、版本证据、格式定位和迁移校验。
+真实接口测试使用单页合成 PDF，观察到 `waiting-file → pending → running → done`。另一次 Windows 测试从 `--submit-prepared` 开始，用 `--resume` 续查至 `done`，并核对了 Markdown、JSON 和文件哈希。两次测试各创建一个批次、上传一次。
 
-一次真实接口测试使用单页合成文档，依次观察到 `waiting-file → pending → running → done`，全程只创建一个批次、上传一次。随后调整了短等待截止时的查询逻辑，并用模拟时钟及这次测试的状态序列和结果 ZIP 完成离线验证。
+这些测试未评估页码映射或科研内容的准确性。普通对话、官方 PDF 技能和 ARS 的端到端验证尚未全部完成。DPAPI 凭据配置仅适用于 Windows，其他系统的端到端支持尚待确认。
 
-另一次 Windows 实测使用单页合成文档。沙箱保留原文后，凭据所属账户用 `--submit-prepared` 提交，随后用 `--resume` 续查至 `done`。日志确认全程只有一次 POST、一次 PUT，并核对了返回的 Markdown、JSON 和缓存文件哈希。
-
-普通对话、官方 PDF 技能和 ARS 的三条路径尚未全部完成端到端验证。页码映射和科学内容准确率未验证。DPAPI 凭据设置仅适用于 Windows。其他操作系统上的端到端支持尚未得到确认。
-
-源码及操作约定见 [SKILL.md](skill/SKILL.md)。本仓库不包含私人聊天、论文缓存、本机配置或凭据。
+本仓库不包含私人聊天、论文缓存、本机配置或凭据。
