@@ -46,6 +46,22 @@ class PollClock:
         self.elapsed += seconds
 
 
+class WindowsIdentityTests(unittest.TestCase):
+    def test_effective_identity_overrides_inherited_profile_hints(self):
+        with patch('ctypes.WinDLL', create=True) as win, \
+                patch.dict(reader.os.environ, {'USERNAME':'CodexSandboxOnline', 'CODEX_THREAD_ID':'fixture'}):
+            for name, expected in [('CodexSandboxOffline', True), ('codexsandboxonline', True),
+                                   ('CodexSandbox', True), ('CodexSandboxUserBackup', False), ('owner', False)]:
+                def lookup(buffer, size):
+                    buffer.value = name
+                    return 1
+                win.return_value.GetUserNameW.side_effect = lookup
+                with self.subTest(name=name):
+                    self.assertEqual(reader.windows_sandbox_user(), expected)
+            win.return_value.GetUserNameW.side_effect = OSError()
+            self.assertFalse(reader.windows_sandbox_user())
+
+
 class DiagnosticTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -57,6 +73,12 @@ class DiagnosticTests(unittest.TestCase):
             retry_from=None,redownload_result=False)
         self.network_block = patch('requests.sessions.Session.send', side_effect=AssertionError('Live network forbidden'))
         self.network_block.start(); self.addCleanup(self.network_block.stop)
+        # Isolate identity, environment and credential paths on Windows and other hosts.
+        for fake in (patch.object(reader, 'WINDOWS', True),
+                     patch.object(reader, 'windows_sandbox_user', return_value=False),
+                     patch.dict(reader.os.environ, {'MINERU_API_TOKEN': '', 'LOCALAPPDATA': str(self.base)})):
+            fake.start()
+            self.addCleanup(fake.stop)
 
     def zip(self, invalid=False):
         b=io.BytesIO()
@@ -105,6 +127,180 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(self.manifest()['state'],'prepared')
         self.assertFalse(self.manifest()['last_error']['request_sent'])
 
+    def test_sandbox_stops_before_file_check_or_helper_with_either_profile(self):
+        reader.windows_sandbox_user.return_value = True
+        credential = self.base / 'CodexMinerU/token.dpapi'
+        for visible in (False, True):
+            if visible:
+                credential.parent.mkdir()
+                credential.write_text('encrypted fixture')
+            with self.subTest(visible=visible), patch.object(reader, 'windows_credential_present') as check, \
+                    patch.object(reader.subprocess, 'run') as helper, patch.object(reader, 'api') as api, \
+                    patch.object(reader.requests, 'put') as put:
+                with self.assertRaises(diag.DiagnosticError) as error:
+                    reader.ingest(self.args)
+                details = error.exception.safe_details
+                self.assertEqual(details['category'], 'LOCAL_CREDENTIAL_CONTEXT')
+                self.assertEqual(details['recovery_action'], 'run_as_credential_owner')
+                self.assertEqual(details['retry_mode'], '--submit-prepared')
+                self.assertFalse(details['request_sent'])
+                self.assertEqual(self.manifest()['state'], 'prepared')
+                check.assert_not_called()
+                helper.assert_not_called()
+                api.assert_not_called()
+                put.assert_not_called()
+        self.assert_clean()
+
+    def test_user_without_credential_gets_configuration_hint(self):
+        with patch.object(reader.subprocess, 'run') as helper, patch.object(reader, 'api') as api:
+            with self.assertRaises(diag.DiagnosticError) as error:
+                reader.ingest(self.args)
+        self.assert_category('LOCAL_TOKEN_MISSING')
+        self.assertEqual(error.exception.safe_details['recovery_action'], 'configure_token')
+        self.assertTrue(any(e.get('credential_exists') is False for e in self.events()))
+        helper.assert_not_called()
+        api.assert_not_called()
+
+    def test_unusable_profile_is_access_failure_without_relative_lookup(self):
+        for local in ('', 'relative-path'):
+            with self.subTest(local=local), patch.dict(reader.os.environ, {'LOCALAPPDATA': local}), \
+                    patch.object(reader.subprocess, 'run') as helper:
+                with self.assertRaises(diag.DiagnosticError) as error:
+                    reader.get_token()
+                self.assertEqual(error.exception.category, 'LOCAL_CREDENTIAL_ACCESS')
+                self.assertEqual(error.exception.details['credential_step'], 'profile')
+                helper.assert_not_called()
+        with patch.object(Path, 'stat', side_effect=PermissionError(TOKEN)):
+            with self.assertRaises(diag.DiagnosticError) as error:
+                reader.get_token()
+            self.assertEqual(error.exception.category, 'LOCAL_CREDENTIAL_ACCESS')
+            self.assertEqual(error.exception.details['credential_step'], 'stat')
+            self.assertNotIn(TOKEN, str(error.exception))
+
+    def test_environment_precedes_sandbox_and_identifies_rejected_source(self):
+        reader.windows_sandbox_user.return_value = True
+        with patch.dict(reader.os.environ, {'MINERU_API_TOKEN': TOKEN}), \
+                patch.object(reader.subprocess, 'run') as helper, \
+                patch.object(reader.requests, 'request', return_value=Response(401)) as api:
+            with self.assertRaises(reader.TokenRejected) as error:
+                reader.ingest(self.args)
+        details = error.exception.safe_details
+        self.assertEqual(details['credential_source'], 'environment')
+        self.assertEqual(details['recovery_action'], 'check_environment_token_and_permissions')
+        self.assertEqual(details['retry_mode'], '--submit-prepared')
+        self.assertTrue(details['request_sent'])
+        reader.windows_sandbox_user.assert_not_called()
+        helper.assert_not_called()
+        self.assertEqual(api.call_count, 1)
+        self.assert_clean()
+
+    def test_helper_read_failure_and_decryption_with_owner_mismatch(self):
+        credential = self.base / 'CodexMinerU/token.dpapi'
+        credential.parent.mkdir()
+        credential.write_text('encrypted fixture')
+        for step, kind, category in [('read', 'UnauthorizedAccessException', 'LOCAL_CREDENTIAL_ACCESS'),
+                                     ('decrypt', 'CryptographicException', 'LOCAL_CREDENTIAL_DECRYPTION'),
+                                     ('decrypt', 'FormatException', 'LOCAL_CREDENTIAL_DECRYPTION')]:
+            context = {'credential_step':step, 'dpapi_error_type':kind, 'credential_owner_matches_user':False}
+            proc = Mock(returncode=1, stdout=TOKEN, stderr='MINERU_CREDENTIAL_CONTEXT:' + json.dumps(context))
+            with self.subTest(step=step, kind=kind), patch.object(reader.subprocess, 'run', return_value=proc), \
+                    patch.object(reader, 'api') as api:
+                with self.assertRaises(diag.DiagnosticError) as error:
+                    reader.ingest(self.args)
+                self.assertEqual(error.exception.safe_details['recovery_action'], 'run_as_credential_owner')
+                self.assert_category(category)
+                api.assert_not_called()
+        self.assert_clean()
+
+    def test_helper_start_or_output_error_does_not_reach_api(self):
+        with patch.object(reader, 'windows_credential_present', return_value=True), \
+                patch.object(reader.subprocess, 'run', side_effect=[
+                    FileNotFoundError(TOKEN), Mock(returncode=0, stdout='', stderr=''),
+                    Mock(returncode=0, stdout='noise\n' + TOKEN, stderr=''),
+                    Mock(returncode=0, stdout='unexpected output', stderr='')]), patch.object(reader, 'api') as api:
+            for _ in range(4):
+                with self.assertRaises(diag.DiagnosticError):
+                    reader.ingest(self.args)
+                self.assert_category('LOCAL_CREDENTIAL_ACCESS')
+            api.assert_not_called()
+        self.assert_clean()
+
+    def test_dpapi_success_requires_typed_helper_confirmation(self):
+        proc = Mock(returncode=0, stdout=TOKEN,
+                    stderr='MINERU_CREDENTIAL_CONTEXT:{"credential_step":"available"}')
+        with patch.object(reader, 'windows_credential_present', return_value=True), \
+                patch.object(reader.subprocess, 'run', return_value=proc), \
+                patch.object(reader.requests, 'request', return_value=Response(401)) as api:
+            with self.assertRaises(reader.TokenRejected) as error:
+                reader.ingest(self.args)
+        api.assert_called_once()
+        self.assertEqual(error.exception.safe_details['credential_source'], 'dpapi')
+        self.assertEqual(error.exception.safe_details['recovery_action'], 'check_api_authorization')
+        self.assert_clean()
+
+    def test_unwritable_log_directory_reports_cache_access_without_credentials(self):
+        with patch.object(diag.Run, 'emit', side_effect=PermissionError(TOKEN)), \
+                patch.object(reader, 'get_token') as token, self.assertRaises(PermissionError) as error:
+            reader.ingest(self.args)
+        token.assert_not_called()
+        details = error.exception.safe_details
+        self.assertEqual(details['category'], 'LOCAL_CACHE_ACCESS')
+        self.assertTrue(details['diagnostics_incomplete'])
+        self.assertNotIn(TOKEN, str(details))
+
+    def test_sandbox_status_then_resume_keeps_batch_and_observation(self):
+        key, req, upload = self.pending_cache()
+        failure = diag.DiagnosticError('LOCAL_CREDENTIAL_CONTEXT', 'sandbox', request_sent=False)
+        with patch.object(reader, 'get_token', side_effect=failure):
+            for mode in ('--status', '--resume'):
+                with self.subTest(mode=mode), self.assertRaises(diag.DiagnosticError) as error:
+                    if mode == '--status':
+                        reader.query_status(self.args.cache_root, key)
+                    else:
+                        self.args.resume, self.args.source = key, None
+                        reader.ingest(self.args)
+                self.assertEqual(error.exception.safe_details['retry_mode'], mode)
+                self.assertFalse(error.exception.query_details['api_request_attempted'])
+                self.assertIsNone(error.exception.query_details['current_remote_state'])
+                self.assertEqual(error.exception.query_details['last_known_remote_state'], 'pending')
+        req.assert_not_called()
+        req.side_effect = [Response(403), self.poll('done')]
+        with self.assertRaises(reader.TokenRejected) as error:
+            reader.ingest(self.args)
+        self.assertEqual(error.exception.safe_details['retry_mode'], '--resume')
+        self.assertEqual(self.manifest()['batch_id'], 'batch-1')
+        self.assertEqual(reader.ingest(self.args)['state'], 'done')
+        self.assertEqual([c.args[0] for c in req.call_args_list], ['GET', 'GET'])
+        upload.assert_not_called()
+        self.assert_clean()
+
+    def test_source_errors_never_suggest_credential_replacement(self):
+        with patch.object(reader, 'get_token') as token, patch.object(reader.requests, 'get') as get:
+            self.args.source = SIGNED
+            for status in (403, 503, 520):
+                get.return_value = Response(status)
+                with self.assertRaises(diag.DiagnosticError) as error:
+                    reader.ingest(self.args)
+                details = error.exception.safe_details
+                self.assertEqual(details['category'], 'SOURCE_DOWNLOAD_FAILED')
+                self.assertEqual(details['http_status'], status)
+                self.assertEqual(details['recovery_action'], 'check_source_url')
+            get.side_effect = reader.requests.Timeout(TOKEN + SIGNED)
+            with self.assertRaises(diag.DiagnosticError) as error:
+                reader.ingest(self.args)
+            self.assertEqual(error.exception.category, 'SOURCE_TRANSPORT')
+            self.args.source = str(self.pdf)
+            with patch.object(reader.shutil, 'copyfile', side_effect=PermissionError(TOKEN)):
+                with self.assertRaises(PermissionError) as error:
+                    reader.ingest(self.args)
+                self.assertEqual(error.exception.safe_details['category'], 'SOURCE_ACCESS_DENIED')
+            self.pdf.write_bytes(b'<html>login</html>')
+            with self.assertRaises(diag.DiagnosticError) as error:
+                reader.ingest(self.args)
+            self.assertEqual(error.exception.category, 'SOURCE_INVALID')
+            token.assert_not_called()
+        self.assert_clean()
+
     def test_dpapi_failure_is_local_not_auth(self):
         with patch.dict(reader.os.environ,{'MINERU_API_TOKEN':'','LOCALAPPDATA':str(self.base)}):
             cred=self.base/'CodexMinerU/token.dpapi'; cred.parent.mkdir(); cred.write_text('encrypted-fixture')
@@ -122,6 +318,7 @@ class DiagnosticTests(unittest.TestCase):
             with patch.object(reader.subprocess,'run',side_effect=subprocess.TimeoutExpired('x',20,output=TOKEN)):
                 with self.assertRaises(diag.DiagnosticError):reader.ingest(self.args)
         self.assert_category('LOCAL_CREDENTIAL_ACCESS'); self.assert_clean()
+        self.assertEqual(self.manifest()['last_error']['credential_step'], 'timeout')
 
     def test_structured_credential_context_is_typed_and_allowlisted(self):
         payload = {'user_sid':'S-1-5-21-1006', 'credential_owner_matches_user':False,
@@ -130,6 +327,7 @@ class DiagnosticTests(unittest.TestCase):
                    'dpapi_hresult':-2146893813, 'token':TOKEN, 'message':SIGNED}
         stderr = 'raw '+TOKEN+'\nMINERU_CREDENTIAL_CONTEXT:'+json.dumps(payload)
         parsed = reader.credential_context(stderr)
+        self.assertNotIn('user_sid', parsed)
         self.assertEqual(parsed['dpapi_hresult'], -2146893813)
         self.assertNotIn('token', parsed); self.assertNotIn('message', parsed)
         payload.update(user_sid=TOKEN, powershell_version=SIGNED, is_administrator='true')
@@ -141,10 +339,12 @@ class DiagnosticTests(unittest.TestCase):
         with patch.dict(reader.os.environ,{'MINERU_API_TOKEN':'','LOCALAPPDATA':str(self.base)}):
             cred=self.base/'CodexMinerU/token.dpapi'; cred.parent.mkdir(); cred.write_text('encrypted')
             process=Mock(returncode=1, stdout=TOKEN, stderr='MINERU_CREDENTIAL_CONTEXT:'+json.dumps({
-                'credential_step':'decrypt', 'dpapi_error_type':'CommandNotFoundException'}))
+                'credential_step':'decrypt', 'dpapi_error_type':'CommandNotFoundException',
+                'credential_owner_matches_user':False}))
             with patch.object(reader.subprocess,'run',return_value=process):
                 with self.assertRaises(diag.DiagnosticError): reader.ingest(self.args)
         self.assert_category('LOCAL_CREDENTIAL_ACCESS'); self.assert_clean()
+        self.assertEqual(self.manifest()['last_error']['recovery_action'], 'check_credential_access')
 
     def pending_cache(self):
         req, upload = self.request([self.post(), self.poll('pending')])
@@ -495,7 +695,8 @@ class DiagnosticTests(unittest.TestCase):
         with patch.object(reader, 'get_token', return_value=TOKEN) as token, patch.object(reader, 'api') as api, \
                 patch.object(reader.requests, 'put') as upload, self.assertRaises(diag.DiagnosticError) as error:
             reader.ingest(self.args)
-        self.assertEqual(error.exception.category, 'AMBIGUOUS_SUBMISSION')
+        self.assertEqual(error.exception.category, 'PREPARED_NOT_SUBMITTED')
+        self.assertEqual(error.exception.safe_details['retry_mode'], '--submit-prepared')
         token.assert_not_called()
         api.assert_not_called()
         upload.assert_not_called()
@@ -608,6 +809,7 @@ class DiagnosticTests(unittest.TestCase):
         self.args.source=str(self.base/'missing.pdf')
         with self.assertRaises(FileNotFoundError) as error:reader.ingest(self.args)
         self.assertIn('unassigned',error.exception.diagnostic_log)
+        self.assertEqual(error.exception.safe_details['category'], 'SOURCE_NOT_FOUND')
         self.assertTrue(Path(error.exception.diagnostic_log).exists())
         self.assertFalse((self.base/'cache/documents').exists())
 

@@ -20,7 +20,17 @@ Run `python -B scripts/library.py --project PROJECT COMMAND` with global options
 
 For titles or DOI, locate an authorized PDF and check authors and version. Respect local-only restrictions. Obtain authorization before sending a PDF to MinerU unless already granted. Use existing reliable Markdown or LaTeX directly. Never bypass access controls or silently fall back to text extraction, a lightweight endpoint or another model.
 
-Run `python -B scripts/reader.py PDF_OR_HTTPS_URL --project PROJECT --title TITLE`. Use `--language ch` for Chinese (default English), `--ocr` when needed. For screening use `--reference-only`. Inspect `state`, `library` and any `library_error` separately. For pending tasks follow [saved batches](references/resume.md) using `--resume CACHE_ID` with the same cache root. On failure use [diagnostics](references/diagnostics.md). Preserve uncertain uploads. Never submit again to clear waiting-file. Only report a current remote state after a successful query. Use [operations](references/operations.md) for setup and [credentials](references/credentials.md) for Token or reminder issues. Never request secrets in chat or run read-token.ps1 directly.
+**Windows Codex sandbox** — For DPAPI, run the full `reader.py` command as the credential owner from the first remote call through later queries. Use host approval (`sandbox_permissions: "require_escalated"` when needed). A nonempty `MINERU_API_TOKEN` takes precedence. Keep completed cache reads and `--original` offline. Never display or transfer secrets, run `read-token.ps1` directly or probe Token validity.
+
+Run `python -B scripts/reader.py PDF_OR_HTTPS_URL --project PROJECT --title TITLE`. Use `--language ch` for Chinese (default English), `--ocr` when needed. For screening use `--reference-only`. Inspect `state`, `library` and any `library_error` separately.
+
+## Continue safely
+
+- Keep the cache root and project options. Use `--resume CACHE_ID` for saved batches or `--status CACHE_ID` for one query. Report current state only after a successful query. Never resubmit for `waiting-file` or an uncertain POST.
+- Check `error.category`, `recovery_action` and `retry_mode`. On `LOCAL_CREDENTIAL_CONTEXT` use the approved user context once. If denied or still blocked, preserve the cache and report the failure. For `API_AUTH_REJECTED` check the active Token source and permissions first.
+- After fixing the cause, `--submit-prepared CACHE_ID` can upload a verified `prepared` snapshot with no batch. Require upload authorization. Manually reconcile `submission_unknown` without a batch ID.
+
+See [saved batches](references/resume.md), [diagnostics](references/diagnostics.md), [operations](references/operations.md) and [credentials](references/credentials.md).
 
 ## Research integrity
 

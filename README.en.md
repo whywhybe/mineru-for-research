@@ -36,6 +36,8 @@ Set up a MinerU Precision API token locally. Never paste it into chat, put it in
 - **Windows** users can run `scripts/configure-token.ps1` from the installed skill directory in their own PowerShell session. The script prompts for the token and encrypts it with DPAPI for the current user.
 - **All platforms** can supply `MINERU_API_TOKEN` through the local environment or a secret manager. A nonempty value takes precedence over the Windows credential.
 
+To rotate a token, rerun `scripts/configure-token.ps1` under the same Windows account. If the process already has `MINERU_API_TOKEN`, update its source or remove the override to use the encrypted credential. Keep the secret out of Codex chat.
+
 ## Usage
 
 Try asking Codex to investigate a specific question.
@@ -77,6 +79,8 @@ python -B skill/scripts/library.py --project PROJECT record ENTRY --question "As
 
 Library queries work offline. You can continue a saved parsing job with `python skill/scripts/reader.py --resume CACHE_ID` without fetching the source again. An unfinished remote job still needs network access and a Token. See [batch recovery](skill/references/resume.md).
 
+When using DPAPI in a Windows Codex sandbox, use the normal approval flow to run the entire `reader.py` command under the account that saved the credential, starting with the first remote parse or batch query. Keep the same context and cache root for later queries. The reader never elevates itself. Library lookups, completed local results and `--original` need no credentials. See [credentials](skill/references/credentials.md).
+
 ## Uploads, polling, and resuming a batch
 
 MinerU may briefly report `waiting-file` after HTTP 200, 201, or 204 confirms the upload. During a **15-second grace period** from that confirmation, the reader checks the saved batch, normally every 5 seconds. Repeating the command does not restart the grace period. Normal polling continues for `pending`, `running`, or `converting`.
@@ -85,12 +89,21 @@ MinerU may briefly report `waiting-file` after HTTP 200, 201, or 204 confirms th
 
 | Result | Next step |
 |---|---|
-| `state=pending` | Repeat the original command with the same PDF bytes, parsing settings, and cache root. If the wait ended early, `current_remote_state` may still be `waiting-file`. |
-| `UPLOAD_RECONCILIATION_REQUIRED` | The batch still expects the file after the grace period, or upload confirmation is missing. Keep the batch, check the upload, and add `--recover` to the original command. |
+| `state=pending` | Keep the cache root and continue with `--resume CACHE_ID`. If the wait ended early, `current_remote_state` may still be `waiting-file`. |
+| `UPLOAD_RECONCILIATION_REQUIRED` | The grace period ended or upload confirmation is missing. Keep the batch, check the upload and continue with `--resume CACHE_ID`. |
 | `RECOVERY_BATCH_MISSING` | No matching cache record was found. Check the PDF, language, OCR settings, and cache root. If the URL changed, use a local copy with the original SHA-256 hash. |
-| `AMBIGUOUS_SUBMISSION` | If a batch ID was saved, use `--recover`. Otherwise, check the service account before attempting a new submission. |
+| `AMBIGUOUS_SUBMISSION` | Use `--resume CACHE_ID` if a batch ID exists. Otherwise reconcile the task through the service account to avoid a duplicate submission. |
+| `PREPARED_NOT_SUBMITTED` | The reader saved the PDF before creating a batch. Resolve the credential issue and confirm upload authorization before submitting the snapshot as described below. |
 
 `--recover` reads the local PDF or fetches the source URL again to identify the cache entry. It can retrieve a ready result but never submits a new batch or uploads the PDF.
+
+**Before batch creation**, a local credential error or explicit API authentication rejection can leave the cache in `prepared`. Use the `cache_id` in the error to submit the saved original. Keep the original `--cache-root`, project, title and registration options. The following command **creates a batch and uploads the PDF** without fetching the source URL again.
+
+```sh
+python skill/scripts/reader.py --submit-prepared CACHE_ID --cache-root "/path/to/cache"
+```
+
+Under the cache lock, the reader checks the manifest, parsing parameters and `source.pdf` hash. It reuses the saved language and OCR settings. An existing batch, uncertain submission, upload history or damaged snapshot blocks submission. Do not combine `--submit-prepared` with a source, `--language`, `--ocr`, `--resume`, `--recover` or retry options. For an existing batch prefer `--resume CACHE_ID`, which never uploads again.
 
 For a status check without fetching the source or results, replace `CACHE_ID` with the saved ID and use the original cache root.
 
@@ -98,7 +111,7 @@ For a status check without fetching the source or results, replace `CACHE_ID` wi
 python skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache"
 ```
 
-`--status` needs a token, makes at most one GET, and records the observation without changing the local processing state. On success, `state=queried` means the query succeeded. Check `current_remote_state` and `last_successful_query_at` for the result. After a query failure, `last_known_remote_state` is historical. If the remote job is done, run the original command with `--recover` to download any outstanding results.
+`--status` needs a token, makes at most one GET, and records the observation without changing local processing state. On success, `state=queried` means the query succeeded. Check `current_remote_state` and `last_successful_query_at` for the result. After a query failure, `last_known_remote_state` is historical. When the remote job is done, use `--resume CACHE_ID` to download the result.
 
 ## Keeping and recovering the original PDF
 
@@ -124,13 +137,23 @@ Find the log via `diagnostic_log` in the command output or manifest. Logs live a
 
 Logs include timing in UTC, processing stages, state changes, cache, batch and attempt IDs, available HTTP status and error fields, and a list of output files. Missing API error codes appear as `null`. The logger filters fields and redacts secrets. It excludes tokens, decrypted credentials, request headers, signed URLs, and full API responses. Review logs and manifests before sharing them. They can still contain filenames, local paths, and user identifiers.
 
-- If **local credential access or DPAPI decryption fails**, run the entire `reader.py` command under the Windows account authorized to access the credential. Never run `read-token.ps1` directly because it writes the plaintext token to standard output. A local decryption failure says nothing about token expiry.
-- Check your **API token and permissions** if the MinerU API returns HTTP 401/403 or `A0202`/`A0211`. A storage URL returning 401/403 does not establish that the API token was rejected.
-- For **rate limits, server errors, or failed tasks**, record the observed state and error. A successful retry cannot establish the original cause.
-- If **submission or upload is uncertain**, preserve the task. Use `--recover` with a saved batch ID to avoid repeating a POST or PUT. Reconcile the task manually if the ID is missing.
-- If **downloading or extracting a result fails**, keep partial downloads and the old ZIP. To download the result again before local processing completes, add `--recover --redownload-result` to the original command. The reader preserves the old ZIP under `artifacts/` and stops if extracted output conflicts. The `--redownload-result` flag requires a matching saved batch. It never creates a new upload or refreshes a completed cache.
+Check `error.category` first. When present, `error.recovery_action` and `error.retry_mode` suggest how to correct the problem and which command to use afterwards. The reader never switches accounts or resubmits automatically. See [diagnostics and recovery](skill/references/diagnostics.md).
 
-If only `--status` reported remote failure, use the original command with `--recover` to record it locally. Once the local state is `failed`, archive the attempt offline before starting a new one. Replace `ARCHIVE_NAME` with the returned `retry_from` value. The example assumes the original job used the default language and OCR settings.
+| Error category | What to do |
+|---|---|
+| `LOCAL_CREDENTIAL_CONTEXT` | The reader recognized a dedicated sandbox account and stopped before reading the credential or contacting MinerU. Run the full command under the approved credential owner’s account. If approval is denied, keep the cache and stop. |
+| `LOCAL_TOKEN_MISSING` | No credential is configured in this environment. Check the account and profile directory before configuring a missing credential. |
+| `LOCAL_CREDENTIAL_ACCESS`, `LOCAL_CREDENTIAL_DECRYPTION` | Use `credential_step` to distinguish file permissions, helper startup, timeouts and decryption. Never invoke `read-token.ps1` directly. Local failures cannot establish token expiry. |
+| `API_AUTH_REJECTED` | The MinerU API returned HTTP 401/403 or `A0202`, `A0211`. Check the active token and permissions using `credential_source`. Source and storage URL 401/403 responses have separate categories. |
+| `SOURCE_NOT_FOUND`, `SOURCE_ACCESS_DENIED`, `SOURCE_INVALID`, `SOURCE_TOO_LARGE` | Check the local path, permissions, PDF format and size. |
+| `SOURCE_TRANSPORT`, `SOURCE_DOWNLOAD_FAILED` | Check source connectivity or HTTP status. For a source 503 or 520, prefer an existing verified snapshot or batch. |
+| `LOCAL_CACHE_ACCESS` | Check permissions for the cache, lock and log directories. Keep the CLI output if logging fails. |
+
+- For **rate limits, server errors, or failed tasks**, record the observed state and error. A successful retry cannot establish the original cause.
+- If **submission or upload is uncertain**, preserve the task. Use `--resume CACHE_ID` with a saved batch ID to avoid repeating a POST or PUT. Reconcile the task manually if the ID is missing.
+- If **downloading or extracting a result fails**, keep partial downloads and the old ZIP. To fetch a result again before extraction has succeeded, use `--resume CACHE_ID --redownload-result`. The reader preserves the old ZIP under `artifacts/` and stops if extracted output conflicts. The `--redownload-result` flag requires a matching saved batch. It never creates a new upload or refreshes a completed cache.
+
+If only `--status` reported remote failure, use `--resume CACHE_ID` to record it locally. Once the local state is `failed`, archive the attempt offline before starting a new one. Replace `ARCHIVE_NAME` with the returned `retry_from` value. The example assumes the original job used the default language and OCR settings.
 
 ```sh
 python skill/scripts/reader.py --archive-failed CACHE_ID --cache-root "/path/to/cache"
@@ -160,6 +183,8 @@ python -m unittest discover -s skill/scripts -p "test_*.py"
 Offline tests cover upload and recovery, cache integrity, project registration, search and reading, evidence revisions, native locations and migration verification.
 
 A live test with a one-page synthetic PDF observed `waiting-file → pending → running → done` with one batch and one upload. After a change to the short-wait cutoff, offline checks used a simulated clock, the observed sequence, and the returned ZIP.
+
+A separate live Windows test used a one-page synthetic document. After the sandbox saved the PDF, the credential owner used `--submit-prepared` to submit it and `--resume` to continue to `done`. Logs showed a single POST and a single PUT. We checked the returned Markdown, JSON and cached file hashes.
 
 End-to-end testing is incomplete across regular chat, the official PDF skill, and ARS. Page mapping and scientific accuracy remain unverified. DPAPI setup is Windows-only. End-to-end support on other operating systems is unconfirmed.
 

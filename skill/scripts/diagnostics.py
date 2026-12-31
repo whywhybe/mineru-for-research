@@ -19,7 +19,7 @@ FIELDS = {'schema', 'time', 'run_id', 'event', 'stage', 'elapsed_ms', 'stage_ela
           'credential_source', 'credential_exists', 'process_returncode', 'dpapi_error_type',
           'retry_from', 'previous_batch_id', 'previous_manifest_sha256', 'file', 'bytes',
           'sha256', 'log', 'mode', 'output_count', 'request_sent', 'pid', 'diagnostics_incomplete',
-          'credential_step', 'credential_helper', 'powershell_version', 'user_sid',
+          'credential_step', 'credential_helper', 'powershell_version', 'recovery_action', 'retry_mode',
           'credential_owner_matches_user', 'is_administrator', 'dpapi_hresult',
           'query_status', 'query_attempted_at', 'api_request_attempted',
           'current_remote_state', 'last_known_remote_state', 'last_successful_query_at'}
@@ -63,6 +63,53 @@ def remember_secret(secret):
         run.secrets.update((secret, quote(secret, safe='')))
 
 
+def recovery_hint(category, details, manifest, mode):
+    """Advise only. A retry still needs an explicit invocation and fresh cache checks."""
+    actions = {
+        'LOCAL_CREDENTIAL_CONTEXT': 'run_as_credential_owner',
+        'LOCAL_TOKEN_MISSING': 'configure_token',
+        'LOCAL_CREDENTIAL_ACCESS': 'check_credential_access',
+        'LOCAL_CREDENTIAL_DECRYPTION': 'check_dpapi_user_and_file',
+        'LOCAL_CACHE_ACCESS': 'check_cache_permissions',
+        'API_AUTH_REJECTED': 'check_api_authorization',
+        'SOURCE_NOT_FOUND': 'check_source_path',
+        'SOURCE_ACCESS_DENIED': 'check_source_permissions',
+        'SOURCE_INVALID': 'check_pdf',
+        'SOURCE_TOO_LARGE': 'check_pdf_size',
+        'SOURCE_DOWNLOAD_FAILED': 'check_source_url',
+        'SOURCE_TRANSPORT': 'check_source_network',
+        'UPLOAD_FAILED': 'reconcile_upload',
+        'UPLOAD_RECONCILIATION_REQUIRED': 'reconcile_upload',
+        'AMBIGUOUS_SUBMISSION': 'reconcile_submission',
+        'PREPARED_SUBMISSION_BLOCKED': 'inspect_cache',
+        'PREPARED_NOT_SUBMITTED': 'confirm_first_upload',
+        'CACHE_INTEGRITY': 'inspect_cache',
+    }
+    action = actions.get(category)
+    owner_mismatch = details.get('credential_owner_matches_user') is False
+    if owner_mismatch and (category == 'LOCAL_CREDENTIAL_DECRYPTION'
+                           or details.get('dpapi_error_type') == 'UnauthorizedAccessException'):
+        action = 'run_as_credential_owner'
+    if category == 'API_AUTH_REJECTED' and details.get('credential_source') == 'environment':
+        action = 'check_environment_token_and_permissions'
+    m = manifest or {}
+    hint = {}
+    if category.startswith(('API_', 'LOCAL_CREDENTIAL_')) or category in ('LOCAL_TOKEN_MISSING', 'PREPARED_NOT_SUBMITTED'):
+        if m.get('batch_id'):
+            hint['retry_mode'] = '--status' if mode == 'status' else '--resume'
+            action = action or 'check_batch_later'
+        elif m.get('state') == 'prepared' and mode == 'ingest':
+            hint['retry_mode'] = '--submit-prepared'
+        elif m.get('state') == 'submission_unknown':
+            action = 'reconcile_submission'
+    if m.get('batch_id') and category in ('UPLOAD_FAILED', 'UPLOAD_RECONCILIATION_REQUIRED',
+                                          'AMBIGUOUS_SUBMISSION', 'ZIP_DOWNLOAD_FAILED'):
+        hint['retry_mode'] = '--resume'
+    if action:
+        hint['recovery_action'] = action
+    return hint
+
+
 class Run:
     def __init__(self, root, mode, recover=False):
         self.root = Path(root).resolve()
@@ -76,10 +123,13 @@ class Run:
         self.ids = {}
         self.failure = None
         self.http_status = None
+        self.credential_source = None
 
     def emit(self, name, **fields):
         if name == 'http_response':
             self.http_status = fields.get('http_status')
+        if name in ('credential_check', 'credential_available'):
+            self.credential_source = fields.get('credential_source')
         now = time.monotonic()
         values = dict(schema=1, time=datetime.now(timezone.utc).isoformat(),
                       run_id=self.run_id, event=name, stage=self.phase,
@@ -114,9 +164,19 @@ class Run:
                           'zip_validate':'ZIP_VALIDATION_FAILED', 'cache_verify':'CACHE_INTEGRITY',
                           'source':'SOURCE_FAILED', 'original':'ORIGINAL_RECOVERY_FAILED'}
             category = categories.get(self.phase, 'LOCAL_OPERATION_FAILED')
-            message, details = 'Operation failed; raw exception text suppressed', {}
+            message, details = 'Operation failed. Raw exception text suppressed.', {}
+            if self.phase in ('start', 'cache_open') and isinstance(exc, PermissionError):
+                category, message = 'LOCAL_CACHE_ACCESS', 'Cannot access the cache, lock or log directory.'
+            if self.phase == 'source':
+                if isinstance(exc, FileNotFoundError):
+                    category, message = 'SOURCE_NOT_FOUND', 'Local PDF not found. Check the input path.'
+                elif isinstance(exc, PermissionError):
+                    category, message = 'SOURCE_ACCESS_DENIED', 'Cannot access the source or staging directory.'
         details = dict(details)
         details.setdefault('http_status', self.http_status)
+        if self.credential_source and (self.phase == 'credential' or category == 'API_AUTH_REJECTED'):
+            details.setdefault('credential_source', self.credential_source)
+        details.update(recovery_hint(category, details, self.m, self.mode))
         details.update(getattr(exc, 'query_details', {}))
         try:
             self.failure = self.emit('error', category=category, message=message,

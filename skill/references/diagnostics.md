@@ -23,7 +23,9 @@ Do not describe old `pending` as current after a local credential/network failur
 
 ## Windows credential execution context
 
-The reader prefers `pwsh`, falling back to `powershell`, with `-NoProfile -NonInteractive -File` and captured stdout/stderr. `read-token.ps1` returns the Token only through its private stdout pipe. **Never invoke that script directly for diagnosis.** Its stderr contains a controlled metadata envelope, not raw PowerShell exception text. Python accepts only typed fields: current user SID, owner-match boolean, administrator-role boolean, PowerShell version, helper basename, failing step, exception class and numeric HRESULT. It does not retain username, full environment, credential content or exception messages.
+The reader uses a nonempty `MINERU_API_TOKEN` first. On the Windows DPAPI path it checks the effective account with `GetUserNameW` before checking file visibility. A known dedicated Codex sandbox account stops at `LOCAL_CREDENTIAL_CONTEXT` even if the file is hidden. For a remote operation, use [the credential owner's approved execution context](credentials.md) from the first call. Other restricted accounts may require a manual profile check.
+
+The reader prefers `pwsh`, falling back to `powershell`, with `-NoProfile -NonInteractive -File` and captured stdout/stderr. `read-token.ps1` sends a single Token through its private stdout pipe. **Never invoke that script directly for diagnosis.** Success requires a zero exit code, the helper's `available` metadata and a single nonempty line. New logs omit the Windows username, SID, raw stderr, full environment and credential content. Older logs may contain a SID.
 
 Reading a `token.dpapi` file is not equivalent to being able to decrypt it. A sandbox can inherit the main user's `LOCALAPPDATA` while running as another Windows identity. File ownership is only a diagnostic clue, not proof of who encrypted it. Compare approved execution contexts with the same file and helper. `CryptographicException` establishes a local decryption failure, not Token expiry. Module/command availability failures are `LOCAL_CREDENTIAL_ACCESS`; the helper's selected step and error class distinguish them from cryptographic failures.
 
@@ -55,7 +57,8 @@ Microsoft documents the default same-user DPAPI scope in [CryptProtectData](http
 | `http_status`, `api_code` | Observed HTTP status and API envelope code, when available |
 | `err_code`, `err_msg`, `data_id`, `file_name` | Allowlisted, sanitized remote failure fields; missing fields remain null |
 | `credential_source`, `credential_exists`, `process_returncode`, `dpapi_error_type`, `request_sent` | Credential helper metadata, not its output; the cryptographic exception name is recognized from stderr without saving stderr |
-| `credential_step`, `credential_helper`, `powershell_version`, `user_sid`, `credential_owner_matches_user`, `is_administrator`, `dpapi_hresult` | Typed metadata from the credential child process; no raw stderr or username |
+| `credential_step`, `credential_helper`, `powershell_version`, `credential_owner_matches_user`, `is_administrator`, `dpapi_hresult` | Typed context and helper metadata. File ownership alone cannot identify the encrypting user |
+| `recovery_action`, `retry_mode` | Suggested corrective action and reader option, when applicable. Check the current cache state and authorization before using either |
 | `query_status`, `query_attempted_at`, `api_request_attempted`, `current_remote_state`, `last_known_remote_state`, `last_successful_query_at` | Current query outcome versus last observed remote state and its time |
 | `file`, `bytes`, `output_count` | Output inventory using cache-relative paths, including partial downloads and preserved ZIPs |
 | `diagnostics_incomplete` | A secondary filesystem/logging failure prevented complete diagnostics; the original exception is retained |
@@ -74,12 +77,19 @@ If the log directory cannot be created at all, the CLI may have only a controlle
 
 | Category | Next action |
 |---|---|
-| `LOCAL_TOKEN_MISSING` | Configure a Token in the local environment or supported local credential store; no MinerU request was made at this stage |
-| `LOCAL_CREDENTIAL_ACCESS`, `LOCAL_CREDENTIAL_DECRYPTION` | Check helper availability, file permissions and the approved execution/user context. This is local access failure, not evidence of Token expiry. Do not repeatedly rotate credentials or automatically escalate privileges |
-| `API_AUTH_REJECTED` | An actual API rejected authentication (401/403 or A0202/A0211). Replace or check credentials/permissions; existing completed caches remain usable |
+| `SOURCE_NOT_FOUND`, `SOURCE_ACCESS_DENIED`, `SOURCE_INVALID`, `SOURCE_TOO_LARGE` | Check the input path, staging permissions, PDF signature, direct HTTPS link and size before starting a parse |
+| `SOURCE_TRANSPORT`, `SOURCE_DOWNLOAD_FAILED` | Check source connectivity or HTTP status. A source 403, 503 or 520 says nothing about the MinerU Token. Use an existing verified snapshot if available |
+| `LOCAL_CACHE_ACCESS` | Check cache, lock and log directory permissions. The CLI may be the only available diagnostic |
+| `LOCAL_CREDENTIAL_CONTEXT` | Run the entire reader operation in the approved Windows credential owner's context. The helper and MinerU have not been called |
+| `LOCAL_TOKEN_MISSING` | Check the active profile and configure a Token locally if absent. No MinerU request was made |
+| `LOCAL_CREDENTIAL_ACCESS` | Check `credential_step` for the profile path, file inspection, helper launch, timeout, file read or unexpected helper output. Verify PowerShell commands and file permissions |
+| `LOCAL_CREDENTIAL_DECRYPTION` | Check the Windows account and encrypted file. A decryption or format exception cannot establish API expiry |
+| `API_AUTH_REJECTED` | MinerU rejected authentication (401/403 or A0202/A0211). Check `credential_source` and permissions. Update the active credential locally if needed. A rejected environment override continues to take precedence over DPAPI |
+| `PREPARED_NOT_SUBMITTED` | No batch exists for an intact snapshot. After fixing the cause, use `--submit-prepared CACHE_ID` only for an authorized upload |
+| `PREPARED_SUBMISSION_BLOCKED` | Check the ID, root and saved state. Do not force a new POST. For an existing batch use `--resume CACHE_ID` |
 | `API_RATE_LIMITED`, `API_SERVER_ERROR` | Record the observed HTTP status. If failure occurred during polling, resume the saved batch later; if during submission, preserve uncertainty and reconcile acceptance before any new POST |
 | `API_TRANSPORT`, `API_HTTP_ERROR`, `API_REJECTED`, `API_RESPONSE_INVALID` | Use stage, status and envelope code to diagnose. Network/malformed/5xx/429 errors do not establish that a POST was unaccepted |
-| `UPLOAD_FAILED`, `UPLOAD_RECONCILIATION_REQUIRED` | Keep the batch and reconcile the upload. Use `--recover` to query it without a new POST or PUT. Storage-URL 401/403 does not establish MinerU Token rejection |
+| `UPLOAD_FAILED`, `UPLOAD_RECONCILIATION_REQUIRED` | Keep the batch and reconcile the upload. Use `--resume CACHE_ID` without a new POST or PUT. Storage-URL 401/403 does not establish MinerU Token rejection |
 | `RECOVERY_BATCH_MISSING` | No matching manifest for `--recover`. Check PDF bytes, language, OCR and cache root. A changed URL response may produce a different cache ID |
 | `TASK_FAILED`, `TASK_PREVIOUSLY_FAILED` | Inspect remote_error and original log; archive the failed attempt before a deliberate, explicitly linked new attempt |
 | `ZIP_DOWNLOAD_FAILED` | Keep the batch and partial download, repeat the source command to query/download the same task; no new POST or PUT |
@@ -94,10 +104,10 @@ If the log directory cannot be created at all, the CLI may have only a controlle
 Only a successful PUT (HTTP 200, 201 or 204) sets `upload_acknowledged_at` in the manifest, in Unix seconds. The reader saves it with local state `submitted`. The following rules apply to ingestion and recovery. A standalone `--status` always makes at most one GET and preserves the local lifecycle state.
 
 - For 15 seconds from that acknowledgement, a remote `waiting-file` keeps local state `submitted` and records `waiting_file_grace`. Only GETs to the saved batch are scheduled, normally five seconds apart. Neither a new query nor a new invocation restarts the grace period.
-- If `--wait` expires during the grace period, the CLI returns `state=pending` with the observed `current_remote_state` without starting another GET at that cutoff. Repeat the same command to resume. `--wait 0` makes one poll without sleeping. A budget covering the full grace period allows a final poll at its boundary. A fresh `done` or `failed` takes precedence, and `pending`, `running` or `converting` follows normal polling. Network requests have separate timeouts and can outlast the polling budget.
+- If `--wait` expires during the grace period, the CLI returns `state=pending` with the observed `current_remote_state` without starting another GET at that cutoff. Use `--resume CACHE_ID` to continue. `--wait 0` makes one poll without sleeping. A budget covering the full grace period allows a final poll at its boundary. A fresh `done` or `failed` takes precedence, and `pending`, `running` or `converting` follows normal polling. Network requests have separate timeouts and can outlast the polling budget.
 - If a poll still observes `waiting-file` at or after the deadline, save local state `waiting-file` and report `UPLOAD_RECONCILIATION_REQUIRED`. Apply this immediately when acknowledgement is uncertain or absent, including legacy records. Keep the original batch and check the upload manually.
 - For `upload_unknown`, `waiting-file` or `submission_unknown` with a batch ID, use `--recover` to query the saved task and fetch results when ready. It never issues POST or PUT. It cannot start a batch when the input, parameters or cache root change.
-- A regular source command can submit a `prepared` record without a batch once credentials are available. A rejected POST authentication attempt returns to `prepared`. With `--recover`, a missing batch ID blocks submission even in this state.
+- A local credential failure before POST leaves `prepared`. An explicit POST authentication rejection returns to `prepared`. Once resolved, `--submit-prepared CACHE_ID` can create a batch using the saved snapshot, language and OCR settings without re-fetching the source. A regular source command can also submit a matching prepared record. `--resume` and `--recover` never submit. See [saved tasks](resume.md) for the checks.
 - A missing ID for `submitted` or an uncertain submission blocks resubmission. Reconcile ambiguous cases through the service account. Confirmed failed tasks do not retry automatically. Completed caches and `--original` work offline for local inputs.
 
 Archive a failed attempt offline, keeping all its files and original manifest:

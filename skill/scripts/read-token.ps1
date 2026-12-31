@@ -3,13 +3,12 @@ $ErrorActionPreference = 'Stop'
 $context = @{credential_step='context'; powershell_version=$PSVersionTable.PSVersion.ToString()}
 try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $context.user_sid = $identity.User.Value
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     $context.is_administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $credentialPath = Join-Path $env:LOCALAPPDATA 'CodexMinerU/token.dpapi'
     try {
         $owner = (Get-Acl -LiteralPath $credentialPath).GetOwner([Security.Principal.SecurityIdentifier]).Value
-        $context.credential_owner_matches_user = ($owner -eq $context.user_sid)
+        $context.credential_owner_matches_user = ($owner -eq $identity.User.Value)
     } catch {} # ACL metadata is optional; ownership is not proof of the encrypting identity.
     $context.credential_step = 'read'
     $encrypted = (Get-Content -LiteralPath $credentialPath -Raw).Trim()

@@ -1,6 +1,13 @@
 # Credentials and reminders
 
-On Windows, a sandbox process can read the credential file yet lack its user's DPAPI access. Use the approved credential-owning user context for the entire helper, including later status queries; never pass the decrypted Token between contexts. `require_escalated` is an execution approval mechanism, not proof of Windows administrator identity. Do not automatically escalate, change credential protection or replace a Token because of a local decryption error. `scripts/read-token.ps1` is private to the Python helper: never run it directly in a terminal, because its stdout carries the credential through a captured pipe.
+## Choose the execution context
+
+1. Reuse completed local results and run library commands offline. Never fetch the Token to diagnose an offline operation.
+2. For a remote operation, a nonempty `MINERU_API_TOKEN` in the process takes precedence. If the API rejects that source, check the environment or secret manager. Replacing a DPAPI file will have no effect while the override remains active. Never print the value.
+3. With Windows DPAPI, a Codex sandbox can see another profile or see the encrypted file without being able to decrypt it. From the first credentialed operation, request the host's normal approval for the **entire reader command** in the Windows account that configured the credential. Use the same account and an explicit original `--cache-root` for later queries. Codex can use `sandbox_permissions: "require_escalated"` for this operation. Approval alone cannot establish the Windows identity. Python never elevates itself.
+4. If `LOCAL_CREDENTIAL_CONTEXT` occurs, follow [the saved state](resume.md) in that approved context once. If approval is denied or access still fails, stop, keep the cache ID and report the category and step. Never move the decrypted credential across contexts, weaken DPAPI protection or run `scripts/read-token.ps1` directly. Its stdout is a private pipe to Python.
+
+The reader checks the effective Windows account against known dedicated Codex sandbox names before inspecting the DPAPI file. Inherited environment values alone cannot identify the user. Other restricted environments may still report a missing file, access error or decryption failure. Verify the account and user profile before reconfiguring anything.
 
 ## Token replacement and one-shot reminder
 

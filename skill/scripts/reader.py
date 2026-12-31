@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import sys
 import subprocess
 import tempfile
@@ -21,15 +22,16 @@ from diagnostics import DiagnosticError
 API = 'https://mineru.net/api/v4'
 WAITING_FILE_GRACE_SECONDS = 15
 POLL_INTERVAL_SECONDS = 5
+WINDOWS = os.name == 'nt'
 
 
 class TokenRejected(DiagnosticError):
     def __init__(self, message, **details):
-        super().__init__('API_AUTH_REJECTED', message, **details)
+        super().__init__('API_AUTH_REJECTED', message, request_sent=True, **details)
 
-TOKEN_HELP = ('MINERU_TOKEN_REJECTED: token expired, invalid, or authorization denied. '
-              'Replace it locally using scripts/configure-token.ps1; never paste it into chat. '
-              'Cached papers remain available. This is an API response, not a scheduled expiry check.')
+TOKEN_HELP = ('MinerU rejected authentication. Check the active credential and API permissions. '
+              'MINERU_API_TOKEN takes precedence over the Windows credential. '
+              'Update the active source locally if needed. Never paste a Token into chat.')
 CONFIG = Path(__file__).resolve().parents[1] / 'config.json'
 DEFAULT_ROOT = (json.loads(CONFIG.read_text(encoding='utf-8'))['cache_root'] if CONFIG.exists()
                 else str(Path.home() / 'Documents' / 'Codex' / 'MinerU-Library'))
@@ -51,8 +53,7 @@ def credential_context(stderr):
                 safe[key] = obj[key]
         if type(obj.get('dpapi_hresult')) is int:
             safe['dpapi_hresult'] = obj['dpapi_hresult']
-        for key, pattern in (('user_sid', r'S-\d+(?:-\d+){1,15}'),
-                             ('powershell_version', r'\d+(?:\.\d+){1,3}'),
+        for key, pattern in (('powershell_version', r'\d+(?:\.\d+){1,3}'),
                              ('dpapi_error_type', r'[A-Za-z]{1,80}Exception')):
             if isinstance(obj.get(key), str) and re.fullmatch(pattern, obj[key]):
                 safe[key] = obj[key]
@@ -61,16 +62,50 @@ def credential_context(stderr):
     return safe
 
 
+def windows_sandbox_user():
+    """Check the effective Windows identity. Profile and environment can be inherited."""
+    import ctypes
+    try:
+        name = ctypes.create_unicode_buffer(257)
+        size = ctypes.c_ulong(len(name))
+        if ctypes.WinDLL('advapi32').GetUserNameW(name, ctypes.byref(size)):
+            return bool(re.fullmatch(r'CodexSandbox(?:Online|Offline)?[0-9]*', name.value, re.I))
+    except (AttributeError, OSError):
+        pass
+    return False  # No evidence of the dedicated sandbox account.
+
+
+def windows_credential_present():
+    local = Path(os.environ.get('LOCALAPPDATA', ''))
+    if not local.is_absolute():
+        raise DiagnosticError('LOCAL_CREDENTIAL_ACCESS', 'An absolute LOCALAPPDATA profile path is required.',
+                              credential_step='profile', credential_source='dpapi', request_sent=False)
+    credential = local / 'CodexMinerU' / 'token.dpapi'
+    try:
+        if not stat.S_ISREG(credential.stat().st_mode):
+            raise OSError
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise DiagnosticError('LOCAL_CREDENTIAL_ACCESS', 'Cannot inspect the local credential file. Check permissions.',
+                              credential_step='stat', credential_source='dpapi', request_sent=False) from None
+    return True
+
+
 def get_token():
     token = os.environ.get('MINERU_API_TOKEN', '').strip()
     if token:
         diag.remember_secret(token)
         diag.event('credential_available', credential_source='environment')
         return token
-    if os.name != 'nt':
+    if not WINDOWS:
         return ''
-    credential = Path(os.environ.get('LOCALAPPDATA', '')) / 'CodexMinerU' / 'token.dpapi'
-    exists = credential.is_file()
+    if windows_sandbox_user():
+        raise DiagnosticError('LOCAL_CREDENTIAL_CONTEXT',
+                              'Codex sandbox account detected. Run the full reader command in the approved '
+                              'Windows user context that owns the credential. No MinerU request was made.',
+                              credential_step='context', credential_source='dpapi', request_sent=False)
+    exists = windows_credential_present()
     diag.event('credential_check', credential_source='dpapi', credential_exists=exists)
     if not exists:
         return ''
@@ -78,20 +113,26 @@ def get_token():
     helper = Path(__file__).with_name('read-token.ps1')
     try:
         result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(helper)], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        raise DiagnosticError('LOCAL_CREDENTIAL_ACCESS', 'Local credential helper could not execute; API not called', credential_source='dpapi', request_sent=False) from None
+    except subprocess.TimeoutExpired:
+        raise DiagnosticError('LOCAL_CREDENTIAL_ACCESS', 'Credential helper timed out.',
+                              credential_step='timeout', credential_source='dpapi', request_sent=False) from None
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise DiagnosticError('LOCAL_CREDENTIAL_ACCESS', 'Cannot run the PowerShell credential helper.',
+                              credential_step='helper', credential_source='dpapi', request_sent=False) from None
     context = credential_context(result.stderr)
     context['credential_helper'] = Path(executable).name
     diag.event('credential_context', **context)
-    if result.returncode or not result.stdout.strip():
+    token = result.stdout.strip()
+    if result.returncode or context.get('credential_step') != 'available' or len(token.splitlines()) != 1:
         # Older helpers may expose only the exception class. Never retain their stderr.
         context.setdefault('dpapi_error_type', 'CryptographicException' if 'CryptographicException' in (result.stderr or '') else 'unspecified')
-        access_error = (context.get('credential_step') in ('context', 'read')
-                        or context['dpapi_error_type'] in ('CommandNotFoundException', 'FileNotFoundException', 'UnauthorizedAccessException')
-                        or (not context.get('credential_step') and context['dpapi_error_type'] == 'unspecified'))
-        category = 'LOCAL_CREDENTIAL_ACCESS' if access_error else 'LOCAL_CREDENTIAL_DECRYPTION'
-        raise DiagnosticError(category, 'Local credential unavailable; use the approved credential-owning execution context, not Token rotation. No API request was made.', credential_source='dpapi', process_returncode=result.returncode, request_sent=False, **context)
-    token = result.stdout.strip()
+        decrypt_error = (context.get('credential_step') in (None, 'decrypt')
+                         and context['dpapi_error_type'] in ('CryptographicException', 'FormatException'))
+        category = 'LOCAL_CREDENTIAL_DECRYPTION' if decrypt_error else 'LOCAL_CREDENTIAL_ACCESS'
+        message = ('Cannot decrypt the local credential. Check the Windows user and encrypted file.'
+                   if decrypt_error else 'Cannot read the local credential. Check the helper and file permissions.')
+        raise DiagnosticError(category, message, credential_source='dpapi', process_returncode=result.returncode,
+                              request_sent=False, **context)
     diag.remember_secret(token)
     diag.event('credential_available', credential_source='dpapi')
     return token
@@ -107,10 +148,13 @@ def read(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 def digest(path):
-    h = hashlib.sha256()
     with path.open('rb') as f:
-        for chunk in iter(lambda: f.read(1024*1024), b''):
-            h.update(chunk)
+        return stream_digest(f)
+
+def stream_digest(f):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(1024*1024), b''):
+        h.update(chunk)
     return h.hexdigest()
 
 @contextlib.contextmanager
@@ -138,12 +182,18 @@ def public_url(url):
     return urlunsplit((p.scheme, p.netloc, p.path, '', ''))
 
 def download(url, dest, limit=200*1024*1024):
-    safe_url(url)
+    run = diag.CURRENT.get()
+    source = run and run.phase == 'source'
+    try:
+        safe_url(url)
+    except (ValueError, RuntimeError):
+        if source:
+            raise DiagnosticError('SOURCE_INVALID', 'Provide a direct HTTPS PDF URL without embedded credentials.') from None
+        raise
     # No MinerU token is sent to source or signed storage URLs.
     with requests.get(url, stream=True, timeout=(20, 90)) as r:
         diag.event('http_response', http_status=r.status_code)
         if r.status_code != 200:
-            run = diag.CURRENT.get()
             category = 'ZIP_DOWNLOAD_FAILED' if run and run.phase == 'zip_download' else 'SOURCE_DOWNLOAD_FAILED'
             raise DiagnosticError(category, 'Download HTTP error', http_status=r.status_code)
         safe_url(r.url)
@@ -152,6 +202,8 @@ def download(url, dest, limit=200*1024*1024):
             for block in r.iter_content(1024*1024):
                 count += len(block)
                 if count > limit:
+                    if source:
+                        raise DiagnosticError('SOURCE_TOO_LARGE', 'PDF exceeds 200 MiB')
                     raise RuntimeError('Download exceeds size limit')
                 f.write(block)
         return public_url(r.url)
@@ -570,11 +622,50 @@ def finish_result(folder, m, row, args, run, *, allow_external=True):
     finish_original_cleanup(folder, m)
 
 
+def parsing_parameters(language, ocr):
+    return {'model_version': 'vlm', 'enable_formula': True, 'enable_table': True,
+            'language': language, 'is_ocr': ocr}
+
+
+def check_pdf(source, *, cached=False):
+    with source.open('rb') as f:
+        if b'%PDF-' not in f.read(1024):
+            raise DiagnosticError('CACHE_INTEGRITY' if cached else 'SOURCE_INVALID',
+                                  'Not a PDF (possibly a login or abstract page)')
+    if source.stat().st_size > 200*1024*1024:
+        raise DiagnosticError('CACHE_INTEGRITY' if cached else 'SOURCE_TOO_LARGE', 'PDF exceeds 200 MiB')
+
+
+def require_prepared(folder, m):
+    """Fail closed on contradictory batch history before *any* new POST."""
+    if (m.get('state') != 'prepared' or m.get('batch_id') is not None
+            or any(k in m for k in ('upload_acknowledged_at', 'remote_state', 'remote_state_observed_at',
+                                    'last_query', 'remote_error', 'completed_at', 'files'))
+            or (folder / 'result.zip').exists() or (folder / 'mineru_raw').exists()):
+        raise DiagnosticError('PREPARED_SUBMISSION_BLOCKED',
+                              'An unsubmitted prepared snapshot without batch or upload history is required.',
+                              request_sent=False)
+    params = m['parameters']
+    language, ocr = params.get('language'), params.get('is_ocr')
+    if (not isinstance(language, str) or not language.strip() or type(ocr) is not bool
+            or params.get('enable_formula') is not True or params.get('enable_table') is not True
+            or params != parsing_parameters(language, ocr)):
+        raise DiagnosticError('CACHE_STATE_INVALID', 'Unsupported saved parsing parameters.', request_sent=False)
+
+
 @diag.logged('ingest')
 def ingest(args):
     run = diag.CURRENT.get()
     root = Path(args.cache_root).resolve()
     resume = getattr(args, 'resume', None)
+    prepared = getattr(args, 'submit_prepared', None)
+    if prepared is not None:
+        valid_key(prepared)
+        if (resume is not None or getattr(args, 'source', None) is not None or getattr(args, 'retry_from', None)
+                or getattr(args, 'recover', False) or getattr(args, 'redownload_result', False)):
+            raise DiagnosticError('PREPARED_SUBMISSION_BLOCKED', 'Choose only --submit-prepared CACHE_ID.',
+                                  request_sent=False)
+        return ingest_cached(args, root, prepared, submit_prepared=True)
     if resume is not None:
         valid_key(resume)
         if getattr(args, 'source', None) or getattr(args, 'retry_from', None):
@@ -590,28 +681,27 @@ def ingest(args):
         source = Path(tmp) / 'source.pdf'
         provenance = args.source
         if args.source.startswith(('https://', 'http://')):
-            provenance = download(args.source, source)
+            try:
+                provenance = download(args.source, source)
+            except requests.RequestException:
+                raise DiagnosticError('SOURCE_TRANSPORT', 'Could not fetch the source PDF. Check network access.') from None
         else:
             shutil.copyfile(Path(args.source), source)
             provenance = str(Path(args.source).resolve())
-        with source.open('rb') as f:
-            if b'%PDF-' not in f.read(1024):
-                raise RuntimeError('Not a PDF (possibly a login or abstract page)')
-        if source.stat().st_size > 200*1024*1024:
-            raise RuntimeError('PDF exceeds 200 MiB')
-        params = {'model_version': 'vlm', 'enable_formula': True, 'enable_table': True,
-                  'language': args.language, 'is_ocr': args.ocr}
+        check_pdf(source)
+        params = parsing_parameters(args.language, args.ocr)
         sha = digest(source)
         key = cache_key(sha, params)
         return ingest_cached(args, root, key, source=source, provenance=provenance, params=params)
 
 
-def ingest_cached(args, root, key, *, source=None, provenance=None, params=None):
+def ingest_cached(args, root, key, *, source=None, provenance=None, params=None, submit_prepared=False):
     run = diag.CURRENT.get()
     by_id = source is None
-    recover = by_id or getattr(args, 'recover', False)
+    recover = (by_id and not submit_prepared) or getattr(args, 'recover', False)
     redownload = getattr(args, 'redownload_result', False)
     reconcile = recover or redownload
+    run.stage('cache_open')
     folder = cache_path(root, 'documents/' + key)
     run.identify(key)
     with lock(cache_path(root, 'locks/' + key + '.lock')):
@@ -619,7 +709,10 @@ def ingest_cached(args, root, key, *, source=None, provenance=None, params=None)
         cache_path(folder, 'manifest.tmp')
         retry_from = getattr(args, 'retry_from', None)
         if manifest.exists():
-            m = read(manifest)
+            try:
+                m = read(manifest)
+            except ValueError:
+                raise DiagnosticError('CACHE_STATE_INVALID', 'Cannot decode the saved manifest.', request_sent=False) from None
             saved_params = m.get('parameters') if isinstance(m, dict) else None
             if (not isinstance(saved_params, dict) or m.get('cache_id') != key
                     or m.get('sha256') != key[:64] or cache_key(key[:64], saved_params) != key):
@@ -627,7 +720,12 @@ def ingest_cached(args, root, key, *, source=None, provenance=None, params=None)
                                       request_sent=False)
             if retry_from and m.get('previous_attempt', {}).get('archive') != 'failed/' + retry_from:
                 raise DiagnosticError('RETRY_BLOCKED', 'Active cache belongs to a different attempt; preserve it first')
+            if submit_prepared:
+                params = saved_params
         else:
+            if submit_prepared:
+                raise DiagnosticError('PREPARED_SUBMISSION_BLOCKED', 'No saved prepared snapshot for this ID.',
+                                      request_sent=False)
             if redownload:
                 raise DiagnosticError('REDOWNLOAD_BATCH_MISSING', 'No matching saved batch for result redownload',
                                       request_sent=False)
@@ -660,6 +758,8 @@ def ingest_cached(args, root, key, *, source=None, provenance=None, params=None)
                 previous = m['previous_attempt']
                 run.emit('retry_linked', retry_from=previous['archive'], previous_batch_id=previous.get('batch_id'), previous_manifest_sha256=previous['manifest_sha256'])
             run.stage('cache_verify')
+            if submit_prepared or (m.get('state') == 'prepared' and not m.get('batch_id') and not redownload):
+                require_prepared(folder, m)
             if m['state'] == 'done':
                 verify_cache(folder, m)
                 finish_original_cleanup(folder, m)
@@ -672,28 +772,37 @@ def ingest_cached(args, root, key, *, source=None, provenance=None, params=None)
                 if redownload and not m.get('batch_id'):
                     raise DiagnosticError('REDOWNLOAD_BATCH_MISSING', 'Valid saved batch required for result redownload',
                                           request_sent=False)
-                if (recover or m['state'] != 'prepared') and not m.get('batch_id'):
+                if m['state'] != 'prepared' and not m.get('batch_id'):
                     raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Submission state has no batch ID. Reconcile manually without repeating POST.', request_sent=False)
                 if m.get('batch_id') is not None and not valid_batch(m['batch_id']):
                     raise DiagnosticError('CACHE_STATE_INVALID', 'Invalid saved batch ID; no request made',
                                           request_sent=False)
                 cached_source = cache_path(folder, 'source.pdf')
-                if digest(cached_source) != m['sha256']:
-                    raise RuntimeError('CACHE_DAMAGED: original PDF hash mismatch')
+                if not same_original(cached_source, m['sha256']):
+                    raise DiagnosticError('CACHE_INTEGRITY', 'CACHE_DAMAGED: missing or changed PDF snapshot',
+                                          request_sent=False)
+                if not m.get('batch_id') and (recover or submit_prepared):
+                    check_pdf(cached_source, cached=True)
+                    run.emit('prepared_snapshot_verified')
+                    if recover:
+                        raise DiagnosticError('PREPARED_NOT_SUBMITTED',
+                                              'No batch was created. An authorized first upload requires --submit-prepared CACHE_ID.',
+                                              request_sent=False)
                 if m['state'] in ('submission_unknown','upload_unknown','waiting-file') and not reconcile:
-                    raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Use --recover to query the saved batch; no automatic duplicate upload')
+                    raise DiagnosticError('AMBIGUOUS_SUBMISSION', 'Use --resume CACHE_ID or --recover to query the saved batch without uploading.')
                 if m.get('batch_id'):
                     begin_query(folder, m)
                 run.stage('credential')
                 token = get_token()
                 if not token:
-                    raise DiagnosticError('LOCAL_TOKEN_MISSING', 'MINERU_API_TOKEN is not configured; source preserved, no upload made', request_sent=False)
+                    raise DiagnosticError('LOCAL_TOKEN_MISSING', 'Token not configured for this user. Source preserved.',
+                                          request_sent=False)
                 diag.remember_secret(token)
                 if not m.get('batch_id'):
                     run.stage('submit')
                     change_state(folder, m, 'submission_unknown')
                     payload = {k:v for k,v in params.items() if k != 'is_ocr'}
-                    payload['files'] = [{'name':'source.pdf','data_id':key,'is_ocr':args.ocr}]
+                    payload['files'] = [{'name':'source.pdf','data_id':key,'is_ocr':params['is_ocr']}]
                     try:
                         data = api('POST', '/file-urls/batch', token, payload)
                     except TokenRejected:
@@ -708,7 +817,12 @@ def ingest_cached(args, root, key, *, source=None, provenance=None, params=None)
                     run.stage('upload')
                     if len(data.get('file_urls', [])) != 1:
                         raise DiagnosticError('UPLOAD_FAILED', 'Invalid upload URL count; batch preserved for reconciliation', request_sent=False)
-                    with cached_source.open('rb') as f:
+                    # A different writer may have replaced the snapshot during the POST.
+                    with cache_path(folder, 'source.pdf').open('rb') as f:
+                        if stream_digest(f) != m['sha256']:
+                            raise DiagnosticError('CACHE_INTEGRITY', 'Snapshot changed after batch creation. Upload stopped.',
+                                                  request_sent=False)
+                        f.seek(0)
                         r = requests.put(safe_url(data['file_urls'][0]), data=f, timeout=(20, 180), allow_redirects=False)
                         run.emit('http_response', http_status=r.status_code)
                         if r.status_code not in (200,201,204):
@@ -772,6 +886,8 @@ def main():
     p.add_argument('--original', metavar='CACHE_ID', help='Locate/recover the parsed original offline by cache ID')
     p.add_argument('--status', metavar='CACHE_ID', help='GET-only query of a saved batch; no PDF read, upload or result download')
     p.add_argument('--resume', metavar='CACHE_ID', help='Continue a saved batch without fetching the source or uploading')
+    p.add_argument('--submit-prepared', metavar='CACHE_ID',
+                   help='Explicitly submit a verified prepared snapshot with no saved batch or upload history')
     p.add_argument('--archive-failed', metavar='CACHE_ID', help='Archive a confirmed failed cache offline, preserving all evidence')
     p.add_argument('--retry-from', metavar='ARCHIVE_NAME', help='Explicitly link a new submission to an archived failed attempt')
     p.add_argument('--redownload-result', action='store_true', help='Preserve an old ZIP before downloading again; never resubmit the task')
@@ -786,8 +902,11 @@ def main():
                         f'allow up to {WAITING_FILE_GRACE_SECONDS}s for waiting-file within this budget.')
     p.add_argument('--cache-root', default=os.environ.get('MINERU_CACHE_ROOT', str(DEFAULT_ROOT)))
     args = p.parse_args()
-    if sum(v is not None for v in (args.source, args.original, args.archive_failed, args.status, args.resume)) != 1:
-        p.error('Provide one PDF source, --resume CACHE_ID, --status CACHE_ID, --original CACHE_ID or --archive-failed CACHE_ID')
+    if sum(v is not None for v in (args.source, args.original, args.archive_failed, args.status, args.resume, args.submit_prepared)) != 1:
+        p.error('Choose one PDF source, --submit-prepared, --resume, --status, --original or --archive-failed')
+    if args.submit_prepared is not None and (args.recover or args.language is not None or args.ocr
+                                             or args.redownload_result or args.retry_from is not None):
+        p.error('--submit-prepared uses saved parameters and cannot be combined with recovery or retry flags')
     if args.retry_from and (not args.source or args.redownload_result):
         p.error('--retry-from requires a PDF source and cannot be combined with --redownload-result')
     if args.redownload_result and not args.source and args.resume is None:

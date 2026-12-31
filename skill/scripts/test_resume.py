@@ -82,6 +82,169 @@ class ResumeTests(unittest.TestCase):
         self.get.assert_not_called()
         self.put.assert_not_called()
 
+    def test_source_failure_then_submit_prepared_uses_saved_parameters_once(self):
+        # The source website is no longer available after the initial staging.
+        def stage_source(url, target):
+            shutil.copyfile(self.source, target)
+            return url
+        self.download.side_effect = stage_source
+        self.token.side_effect = reader.DiagnosticError('LOCAL_CREDENTIAL_CONTEXT', 'sandbox', request_sent=False)
+        args = self.args(resume=None, source='https://source.example/paper.pdf', language='ch', ocr=True)
+        with self.assertRaises(reader.DiagnosticError) as error:
+            reader.ingest(args)
+        details = error.exception.safe_details
+        key = details['cache_id']
+        self.assertEqual(details['retry_mode'], '--submit-prepared')
+        self.api.assert_not_called()
+        self.put.assert_not_called()
+        self.source.unlink()
+        self.download.reset_mock()
+        self.download.side_effect = self.download_zip
+        self.token.side_effect = None
+        self.api.side_effect = [
+            {'batch_id': 'new-batch', 'file_urls': ['https://storage.example/upload']},
+            {'extract_result': [{'state': 'pending', 'data_id': key}]},
+            {'extract_result': [{'state': 'done', 'data_id': key,
+                                 'full_zip_url': 'https://storage.example/result.zip'}]},
+        ]
+        self.put.side_effect = None
+        self.put.return_value = Mock(status_code=204)
+        result = self.cli('--submit-prepared', key)
+        self.assertEqual(result['resume'], '--resume ' + key)
+        self.download.assert_not_called()
+        self.get.assert_not_called()
+        self.assertTrue(self.api.call_args_list[0].args[3]['files'][0]['is_ocr'])
+        self.assertEqual(self.api.call_args_list[0].args[3]['language'], 'ch')
+        with self.assertRaises(reader.DiagnosticError) as repeated:
+            reader.ingest(self.args(resume=None, submit_prepared=key))
+        self.assertEqual(repeated.exception.category, 'PREPARED_SUBMISSION_BLOCKED')
+        self.assertEqual(self.cli('--resume', key)['state'], 'done')
+        self.assertEqual([call.args[0] for call in self.api.call_args_list], ['POST', 'GET', 'GET'])
+        self.put.assert_called_once()
+        self.download.assert_called_once()
+
+    def test_prepared_after_auth_rejection_allows_only_explicit_new_submission(self):
+        self.api.side_effect = [reader.TokenRejected('denied'),
+                                {'batch_id':'second', 'file_urls':['https://storage.example/upload']},
+                                {'extract_result':[{'state':'running'}]}]
+        with self.assertRaises(reader.TokenRejected) as error:
+            reader.ingest(self.args(resume=None, source=str(self.source)))
+        self.assertEqual(error.exception.safe_details['retry_mode'], '--submit-prepared')
+        self.assertEqual(reader.read(self.manifest)['state'], 'prepared')
+        self.source.unlink()
+        with self.assertRaises(reader.DiagnosticError) as stopped:
+            reader.ingest(self.args())
+        self.assertEqual(stopped.exception.category, 'PREPARED_NOT_SUBMITTED')
+        self.assertEqual(stopped.exception.safe_details['retry_mode'], '--submit-prepared')
+        self.api.assert_called_once()
+        self.put.assert_not_called()
+        self.put.side_effect = None
+        self.put.return_value = Mock(status_code=201)
+        self.assertEqual(self.cli('--submit-prepared', self.key)['batch_id'], 'second')
+        self.assertEqual([c.args[0] for c in self.api.call_args_list], ['POST', 'POST', 'GET'])
+        self.put.assert_called_once()
+        self.download.assert_not_called()
+
+    def test_snapshot_replaced_during_post_blocks_put_and_keeps_batch(self):
+        self.saved('prepared', batch_id=None)
+        def replace_snapshot(*args):
+            (self.folder / 'source.pdf').write_bytes(b'%PDF-1.4 changed')
+            return {'batch_id':'new-batch', 'file_urls':['https://storage.example/upload']}
+        self.api.side_effect = replace_snapshot
+        options = self.args(resume=None, submit_prepared=self.key)
+        with self.assertRaises(reader.DiagnosticError) as error:
+            reader.ingest(options)
+        self.assertEqual(error.exception.category, 'CACHE_INTEGRITY')
+        self.assertEqual(reader.read(self.manifest)['state'], 'upload_unknown')
+        self.assertEqual(reader.read(self.manifest)['batch_id'], 'new-batch')
+        with self.assertRaises(reader.DiagnosticError):
+            reader.ingest(options)
+        self.api.assert_called_once()
+        self.put.assert_not_called()
+
+    def test_submit_prepared_refuses_uncertain_post_despite_later_credential_repair(self):
+        self.saved('prepared', batch_id=None)
+        self.api.side_effect = reader.requests.Timeout()
+        options = self.args(resume=None, submit_prepared=self.key)
+        with self.assertRaises(reader.requests.Timeout) as error:
+            reader.ingest(options)
+        self.assertEqual(error.exception.safe_details['recovery_action'], 'reconcile_submission')
+        self.assertNotIn('retry_mode', error.exception.safe_details)
+        self.assertEqual(reader.read(self.manifest)['state'], 'submission_unknown')
+        for options in (options, self.args(), self.args(resume=None, source=str(self.source))):
+            with self.assertRaises(reader.DiagnosticError):
+                reader.ingest(options)
+        self.api.assert_called_once()
+        self.put.assert_not_called()
+
+    def test_submit_prepared_requires_existing_clean_unsubmitted_manifest(self):
+        options = self.args(resume=None, submit_prepared=self.key)
+        with self.assertRaises(reader.DiagnosticError):
+            reader.ingest(options)
+        self.assertFalse(self.folder.exists())
+        for state in ('done', 'failed', 'submission_unknown', 'upload_unknown', 'submitted', 'waiting-file'):
+            with self.subTest(state=state):
+                self.saved(state, batch_id=None)
+                with self.assertRaises(reader.DiagnosticError):
+                    reader.ingest(options)
+        for history in ({'batch_id':'existing'}, {'upload_acknowledged_at':1},
+                        {'remote_state':'pending'}, {'last_query':{'status':'succeeded'}}):
+            with self.subTest(history=history):
+                self.saved('prepared', **({'batch_id':None} | history))
+                with self.assertRaises(reader.DiagnosticError):
+                    reader.ingest(options)
+        self.saved('prepared', batch_id=None)
+        (self.folder / 'result.zip').write_bytes(b'previous result')
+        for args in (options, self.args(resume=None, source=str(self.source))):
+            with self.assertRaises(reader.DiagnosticError):
+                reader.ingest(args)
+        self.assert_no_remote_calls()
+
+    def test_submit_prepared_rejects_damaged_snapshot_and_parameter_mismatch(self):
+        options = self.args(resume=None, submit_prepared=self.key)
+        self.saved('prepared', batch_id=None)
+        pdf = self.folder / 'source.pdf'
+        pdf.unlink()
+        for data in (None, b'%PDF-changed'):
+            if data:
+                pdf.write_bytes(data)
+            with self.assertRaises(reader.DiagnosticError) as error:
+                reader.ingest(options)
+            self.assertEqual(error.exception.category, 'CACHE_INTEGRITY')
+        self.saved('prepared', batch_id=None, parameters=self.params | {'language': 'ch'})
+        with self.assertRaises(reader.DiagnosticError) as error:
+            reader.ingest(options)
+        self.assertEqual(error.exception.category, 'CACHE_STATE_INVALID')
+        self.manifest.write_text('{', encoding='utf-8')
+        with self.assertRaises(reader.DiagnosticError) as error:
+            reader.ingest(options)
+        self.assertEqual(error.exception.category, 'CACHE_STATE_INVALID')
+        self.assert_no_remote_calls()
+
+    def test_submit_prepared_rejects_even_self_consistent_unsupported_payloads(self):
+        for modified in ({'callback':'https://example.test/'}, {'model_version':'other'},
+                         {'is_ocr':1}, {'language':None}, {'enable_formula':1}):
+            params = self.params | modified
+            key = reader.cache_key(self.sha, params)
+            folder = self.root / 'documents' / key
+            folder.mkdir(parents=True)
+            shutil.copyfile(self.source, folder/'source.pdf')
+            reader.save(folder/'manifest.json', {'state':'prepared', 'parameters':params,
+                                                  'sha256':self.sha, 'cache_id':key})
+            with self.subTest(modified=modified), self.assertRaises(reader.DiagnosticError):
+                reader.ingest(self.args(resume=None, submit_prepared=key))
+        self.assert_no_remote_calls()
+
+    def test_cli_submit_prepared_rejects_conflicting_modes(self):
+        self.saved('prepared', batch_id=None)
+        for extra in (['--recover'], ['--resume', self.key], ['--status', self.key], ['--retry-from', 'old'],
+                      ['--redownload-result'], ['--ocr'], ['--language', 'ch'], [str(self.source)]):
+            with self.subTest(extra=extra), patch('sys.stderr', new_callable=io.StringIO), \
+                    self.assertRaises(SystemExit) as error:
+                self.cli('--submit-prepared', self.key, *extra)
+            self.assertEqual(error.exception.code, 2)
+        self.assert_no_remote_calls()
+
     def test_resume_pending_only_queries_saved_batch(self):
         self.saved(local_source='https://origin.example/old.pdf')
         self.source.unlink()

@@ -36,6 +36,8 @@ python -m pip install -r requirements.txt
 - **Windows 用户**可以在自己的 PowerShell 窗口中，从安装后的技能目录运行 `scripts/configure-token.ps1`。按提示输入 Token，脚本会用 DPAPI 为当前用户加密保存。
 - **所有平台**都可以通过本机环境或秘密管理工具提供 `MINERU_API_TOKEN`。非空环境变量优先于 Windows 加密凭据。
 
+更换 Token 时，在同一 Windows 账户下重新运行 `scripts/configure-token.ps1`。如果进程已经设置 `MINERU_API_TOKEN`，请更新该变量的来源，或取消覆盖后再使用加密凭据。无需把密钥交给 Codex。
+
 ## 使用
 
 可以直接在 Codex 中提出具体的阅读问题。
@@ -77,6 +79,8 @@ python -B skill/scripts/library.py --project PROJECT record ENTRY --question "As
 
 查库可完全离线。续查已有解析任务可以用 `python skill/scripts/reader.py --resume CACHE_ID`，无需重新获取来源文件。未结束的远端任务仍需网络和 Token。详见[批次恢复](skill/references/resume.md)。
 
+在 Windows 的 Codex 沙箱中使用 DPAPI 时，从首次需要联网解析或查询批次开始，就通过正常审批在保存凭据的用户环境中运行完整的 `reader.py` 命令。后续查询沿用同一环境和缓存根目录。脚本不会自行提权。查库、读取已完成的本地结果和 `--original` 无需凭据。详见[凭据说明](skill/references/credentials.md)。
+
 ## 上传、轮询与续查
 
 上传返回 HTTP 200、201 或 204 后，MinerU 仍可能短暂返回 `waiting-file`。脚本从上传确认时起给出 **15 秒宽限期**，通常每 5 秒查询一次原批次。重复运行不会重置宽限期。进入 `pending`、`running` 或 `converting` 后，脚本继续正常轮询。
@@ -85,12 +89,21 @@ python -B skill/scripts/library.py --project PROJECT record ENTRY --question "As
 
 | 运行结果 | 下一步 |
 |---|---|
-| `state=pending` | 用相同 PDF、解析参数和缓存根目录重复原命令即可续查。若本次等待先到期，`current_remote_state` 可能仍为 `waiting-file`。 |
-| `UPLOAD_RECONCILIATION_REQUIRED` | 宽限期过后仍在等文件，或缺少上传成功的确认。保留批次并核对上传情况，使用原命令加 `--recover` 续查。 |
+| `state=pending` | 保持缓存根目录不变，用 `--resume CACHE_ID` 续查。如果等待先到期，`current_remote_state` 可能仍为 `waiting-file`。 |
+| `UPLOAD_RECONCILIATION_REQUIRED` | 宽限期已过或缺少上传确认。保留批次，核对上传情况，再用 `--resume CACHE_ID` 续查。 |
 | `RECOVERY_BATCH_MISSING` | 找不到匹配的缓存记录。核对 PDF 内容、语言、OCR 设置和缓存根目录。若网址内容已改变，可使用经 SHA-256 核对的本地原文。 |
-| `AMBIGUOUS_SUBMISSION` | 已保存批次 ID 时可用 `--recover` 续查。若缺少批次 ID，请先在服务端核对任务，再决定是否重新提交。 |
+| `AMBIGUOUS_SUBMISSION` | 有批次 ID 时用 `--resume CACHE_ID` 续查。没有批次 ID 时先到服务端核对，避免重复提交。 |
+| `PREPARED_NOT_SUBMITTED` | 已保存原文，尚未创建批次。解决凭据问题并确认允许上传后，按下文提交快照。 |
 
 `--recover` 会读取本地 PDF 或重新获取来源 URL 的内容以匹配缓存，可下载已就绪的结果，不创建新批次或重新上传 PDF。
+
+**尚未创建批次时**，若凭据错误或明确的 API 鉴权拒绝让缓存停在 `prepared`，可使用错误里的 `cache_id` 提交已保存的原文。沿用原来的 `--cache-root`、项目、标题和登记选项。以下命令**会创建批次并上传 PDF**，无需重新下载来源网址。
+
+```sh
+python skill/scripts/reader.py --submit-prepared CACHE_ID --cache-root "/path/to/cache"
+```
+
+脚本会在锁内核对清单、解析参数和 `source.pdf` 哈希，复用原语言和 OCR 设置。已有批次、可能已提交、出现上传记录或快照损坏时都会停止。`--submit-prepared` 不可与来源、`--language`、`--ocr`、`--resume`、`--recover` 或重试选项混用。已有批次时始终优先用 `--resume CACHE_ID`，该命令不会再次上传。
 
 如果只想查看状态，无需获取原文或解析结果，可将下方的 `CACHE_ID` 替换为已保存的缓存标识，沿用原缓存根目录。
 
@@ -98,7 +111,7 @@ python -B skill/scripts/library.py --project PROJECT record ENTRY --question "As
 python skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache"
 ```
 
-`--status` 需要 Token，最多发一次 GET。脚本会记录查询结果，保留本地处理状态。返回 `state=queried` 表示查询成功，远端状态及观察时间见 `current_remote_state` 和 `last_successful_query_at`。查询失败时，`last_known_remote_state` 仅表示历史状态。远端已完成时，可在原命令后加 `--recover` 下载尚未保存的结果。
+`--status` 需要 Token，最多发一次 GET，记录查询结果并保留本地处理状态。`state=queried` 表示查询成功，远端状态及观察时间见 `current_remote_state` 和 `last_successful_query_at`。查询失败时，`last_known_remote_state` 仅表示历史状态。远端已完成时，用 `--resume CACHE_ID` 下载结果。
 
 ## 原文保留与离线恢复
 
@@ -124,13 +137,23 @@ python skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cache"
 
 日志记录 UTC 时间、耗时、阶段、状态变化、缓存和批次 ID、尝试 ID、可用的 HTTP 状态和错误字段，以及输出清单。API 未返回错误码时记录 `null`。日志按字段筛选并脱敏，不保存 Token、解密输出、请求头、签名 URL 或完整 API 响应。日志和清单中仍可能包含文件名、本机路径和用户标识，分享前请检查。
 
-- **本机凭据访问或 DPAPI 解密失败**时，检查运行脚本的 Windows 用户及其权限。请在获准使用该凭据的用户环境中运行完整的 `reader.py`。不要单独执行内部脚本 `read-token.ps1`，其标准输出会传递明文 Token。本地解密失败无法证明 Token 已过期。
-- **MinerU API 拒绝鉴权**时，检查 Token 及权限。触发条件为 API 返回 HTTP 401/403 或 `A0202`、`A0211`。存储链接返回 401/403 不能证明 API 拒绝了 Token。
-- **遇到限流、服务端错误或任务失败**时，保存观察到的状态和错误消息。重试成功也无法确定原始故障的原因。
-- **提交或上传状态不明**时，保留现有任务。已有批次 ID 时用 `--recover` 避免重复 POST 或 PUT。没有批次 ID 时需人工核对。
-- **结果包下载或解压失败**时，保留部分下载和旧 ZIP。需要重新获取本地尚未完成的批次结果时，在原命令后加 `--recover --redownload-result`。旧 ZIP 会移至 `artifacts/`，如已有解压结果冲突则停止。`--redownload-result` 要求已有匹配批次，不会发起新上传，也不会刷新已完成的缓存。
+先看 `error.category`。若返回 `error.recovery_action` 和 `error.retry_mode`，先解决对应问题，再按提示选择命令。脚本不会自动切换账户或重提任务。详见[诊断与恢复](skill/references/diagnostics.md)。
 
-如果只有 `--status` 显示远端任务失败，先在原命令后加 `--recover`，让脚本记录本地失败状态。确认本地状态为 `failed` 后，先离线归档旧尝试，再显式关联重试。用归档命令返回的 `retry_from` 值替换 `ARCHIVE_NAME`。下例假定原任务使用默认语言和 OCR 设置。
+| 错误类别 | 处理方式 |
+|---|---|
+| `LOCAL_CREDENTIAL_CONTEXT` | 识别到专用沙箱账户，已在读取凭据和调用 MinerU 前停止。在获批的凭据所属用户环境中运行完整命令。若审批未通过，保留缓存并停止。 |
+| `LOCAL_TOKEN_MISSING` | 当前环境没有可用的配置。先确认用户和配置目录，确实缺少凭据时再配置。 |
+| `LOCAL_CREDENTIAL_ACCESS`、`LOCAL_CREDENTIAL_DECRYPTION` | 依据 `credential_step` 区分文件权限、助手启动、超时和解密失败。不要单独运行 `read-token.ps1`。本机失败无法证明 Token 过期。 |
+| `API_AUTH_REJECTED` | MinerU API 返回 HTTP 401/403 或 `A0202`、`A0211`。按 `credential_source` 检查实际使用的 Token 和权限。来源网站或存储链接的 401/403 单独归类。 |
+| `SOURCE_NOT_FOUND`、`SOURCE_ACCESS_DENIED`、`SOURCE_INVALID`、`SOURCE_TOO_LARGE` | 检查本地路径、权限、PDF 格式和大小。 |
+| `SOURCE_TRANSPORT`、`SOURCE_DOWNLOAD_FAILED` | 检查来源网络或 HTTP 状态。来源返回 503、520 时，优先使用已有的可靠快照或批次。 |
+| `LOCAL_CACHE_ACCESS` | 检查缓存、锁和日志目录权限。日志无法写入时保留命令输出。 |
+
+- **遇到限流、服务端错误或任务失败**时，保存观察到的状态和错误消息。重试成功也无法确定原始故障的原因。
+- **提交或上传状态不明**时，保留现有任务。有批次 ID 时用 `--resume CACHE_ID` 续查，避免重复 POST 或 PUT。没有批次 ID 时需人工核对。
+- **结果包下载或解压失败**时，保留部分下载和旧 ZIP。需要重新获取尚未解压的结果时，用 `--resume CACHE_ID --redownload-result`。脚本把旧 ZIP 移至 `artifacts/`，遇到已解压的输出冲突会停止。`--redownload-result` 要求有匹配批次，不会发起新上传或刷新已完成的缓存。
+
+如果只有 `--status` 显示远端任务失败，先用 `--resume CACHE_ID` 让脚本记录本地失败状态。确认本地状态为 `failed` 后，先离线归档旧尝试，再显式关联重试。用归档命令返回的 `retry_from` 值替换 `ARCHIVE_NAME`。下例假定原任务使用默认语言和 OCR 设置。
 
 ```sh
 python skill/scripts/reader.py --archive-failed CACHE_ID --cache-root "/path/to/cache"
@@ -160,6 +183,8 @@ python -m unittest discover -s skill/scripts -p "test_*.py"
 离线测试覆盖上传与恢复、缓存完整性、项目入库、检索与续读、版本证据、格式定位和迁移校验。
 
 一次真实接口测试使用单页合成文档，依次观察到 `waiting-file → pending → running → done`，全程只创建一个批次、上传一次。随后调整了短等待截止时的查询逻辑，并用模拟时钟及这次测试的状态序列和结果 ZIP 完成离线验证。
+
+另一次 Windows 实测使用单页合成文档。沙箱保留原文后，凭据所属账户用 `--submit-prepared` 提交，随后用 `--resume` 续查至 `done`。日志确认全程只有一次 POST、一次 PUT，并核对了返回的 Markdown、JSON 和缓存文件哈希。
 
 普通对话、官方 PDF 技能和 ARS 的三条路径尚未全部完成端到端验证。页码映射和科学内容准确率未验证。DPAPI 凭据设置仅适用于 Windows。其他操作系统上的端到端支持尚未得到确认。
 
