@@ -4,11 +4,14 @@
   <a href="README.en.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
 </p>
 
-**MinerU for Research** 是一款面向科研阅读的 **Codex Skill**。用它精读论文、对照代码与实验数据，把结论和出处留在项目文献库里。下次打开项目，你可以查到上次读的是哪一版、读到了哪里，还有哪些问题没核实。
+**MinerU for Research** 是一款用于论文精读、文献综述和学术写作的 **Codex Skill**。它通过 MinerU 官方精准解析 API 识别 PDF 中的正文、公式、表格和插图，为每个科研项目建立**可离线检索的本地文献库**。
 
-- **一次解析，跨项目复用**。只要 PDF 内容和解析参数一致，各项目就能共享已校验的解析结果，分别管理文献、笔记和阅读进度。
-- **引用可追溯到原始版本**。即使本地 PDF 被替换，只要已校验的缓存完整，仍可离线找回当时解析的原件。
-- **近零依赖**。本地建库、检索和续读只用 Python 标准库，无需下载模型、部署向量数据库或运行后台服务。
+- **精读单篇论文**，让 Codex 对照正文与附录，逐步核查证明，指出每个假设用在了哪一步。
+- **对比多篇文献**，围绕同一问题检索论文和笔记，比较不同方法的前提、实验设置和结论，逐项列出原文依据。
+- **关联论文、代码与数据**，对照 LaTeX 附录、源代码和 Excel 表格核查实验结果，定位到具体的代码行或单元格。
+- **写作时核对引文**，将草稿中的论断逐条追溯到所引论文的具体版本和原文段落，标出缺少依据或超出原文结论的表述。
+
+同一份 PDF 在解析参数一致时可**跨项目复用解析结果**，各项目的笔记和阅读记录相互独立。**近零依赖**的本地文献库只需 Python 标准库，无需下载模型或运行后台服务。
 
 [下载 v0.1.0 安装包](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [更新记录与校验值](CHANGELOG.md) · [查看工作流](skill/SKILL.md)
 
@@ -33,9 +36,9 @@
 
 > 用 `$mineru-for-research` 搜索项目文献库。哪些论文要求数据独立同分布，哪些放宽了这个假设？按论文版本列出原文依据，把你的推断单独列出。
 
-**复审修订稿**
+**修改论文引言**
 
-> 用 `$mineru-for-research` 找出上次审稿留下的待核问题。对照修订稿和 `results.xlsx`，核对表 2 的数值，记录工作表和单元格，保留上一版的判断。
+> 用 `$mineru-for-research` 对照项目文献库，检查 `introduction.tex` 中关于现有方法局限性的论述。逐条列出所引论文的原文依据，改写表述过强的句子。找不到依据的地方请标出来，不要编造引用。
 
 ## 安装
 
@@ -84,9 +87,6 @@ Windows 配置脚本可准备到期前一天 09:00（Asia/Shanghai）的单次�
 
 ## 手动命令行操作指南（可选）
 
-<details>
-<summary>展开查看论文解析、文献库管理、阅读记录、任务续查与原文恢复命令</summary>
-
 在 Codex 里可以直接使用上面的提问方式。手动运行时，以下命令以克隆仓库的根目录为起点。使用安装包时，请进入安装目录，将 `skill/scripts/` 换成 `scripts/`。把 `PROJECT` 换成已有的项目根目录，路径含空格时加引号。
 
 ### 解析并入库
@@ -118,8 +118,7 @@ python -B skill/scripts/library.py --project PROJECT history --work WORK --pendi
 
 以上文献库操作均可离线进行。`--page` 指 MinerU 解析页，引用页码前请核对同一版本的原始 PDF。解析完成、实际读过、复核过证明和复现过实验应分别记录。
 
-<details>
-<summary>导入旧索引、选择存储方式与管理缓存</summary>
+### 导入旧索引、选择存储模式与管理缓存
 
 用 `plan` 只读预览旧索引和缺失项。确认后把 `CACHE_ID` 换成目标文献的 `cache_id`，仅导入选中的材料。修复入库失败时，也可用 `plan --only CACHE_ID` 单独检查。
 
@@ -138,17 +137,12 @@ python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
 
 默认缓存目录为 `~/Documents/Codex/MinerU-Library`。覆盖默认值的设置按优先级从高到低依次为 `--cache-root`、`MINERU_CACHE_ROOT`、`SKILL.md` 同目录下 `config.json` 中的 `cache_root`。本机配置请勿提交到仓库。
 
-</details>
-
-<details>
-<summary>跨项目检索、版本追踪与多格式阅读</summary>
+### 跨项目检索、版本追踪与多格式阅读
 
 - **检索与续读**。`search` 默认只查当前项目。用 `--also` 指定其他项目，`--semantic` 根据本地词语共现扩展查询。可用 `reindex` 增量更新 SQLite FTS5 全文索引。`read` 支持按行、内容块或原始位置读取，用 `read --resume TOKEN` 继续上次读取，其中 `TOKEN` 是返回的续读标记。
 - **版本与证据**。用 `alias` 给论文加别名，`collection` 整理专题文献。`record` 可保存结论、行号、内容块和当时的文献集合。用 `--supersedes` 修订记录，`history --all` 查看历次判断和版本变化提示。
 - **本地材料**。`add` 支持 Markdown、LaTeX、BibTeX、HTML、XML、JATS、代码、CSV、JSON、XLSX、DOCX、PPTX、EPUB 和图片等。可以定位到代码行或工作表单元格，但不会运行代码或重算公式。独立图片保留原件并提取元数据，不自动做 OCR。
 - **关联与导出**。`zotero` 按条目键或 DOI 匹配本地导出文件。`export` 默认仅导出目录等元数据。用 `--portable` 加入可迁移的阅读材料，用 `--originals` 加入已登记并通过校验的原件。用 `--portable --with-evidence` 一并导出阅读证据。若记录了原件已核验，还须加 `--originals` 并保留对应原件。迁移后运行 `verify`，核对遗漏清单，分享前检查内容与授权。
-
-</details>
 
 ### 恢复任务与原文
 
@@ -158,8 +152,7 @@ python -B skill/scripts/library.py --project PROJECT import --only CACHE_ID
 python -B skill/scripts/reader.py --resume CACHE_ID --project PROJECT --title "Paper title"
 ```
 
-<details>
-<summary>上传后仍在等待，或只想查一次状态</summary>
+#### 查看上传状态与设置轮询时间
 
 上传返回 HTTP 200、201 或 204 后，MinerU 仍可能短暂返回 `waiting-file`。脚本从上传确认时起给出 **15 秒宽限期**，通常每 5 秒查询一次原批次。重复运行不会重置宽限期。进入 `pending`、`running` 或 `converting` 后，脚本继续正常轮询。
 
@@ -183,10 +176,7 @@ python -B skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache
 
 `--status` 需要 Token，最多发一次 GET，记录查询结果并保留本地处理状态。`state=queried` 表示查询成功，远端状态及观察时间见 `current_remote_state` 和 `last_successful_query_at`。查询失败时，`last_known_remote_state` 仅表示历史状态。远端已完成时，用 `--resume CACHE_ID` 下载结果。
 
-</details>
-
-<details>
-<summary>凭据问题解决后，首次提交已保存的 PDF 快照</summary>
+#### 首次提交已保存的 PDF 快照
 
 只有在凭据错误或明确的 API 鉴权拒绝导致 `state=prepared`、确认尚未创建批次且已获上传授权时，才使用下方命令。它**会创建批次并上传 PDF**。沿用原 `--cache-root`、项目、标题和登记选项。若提交状态不明且没有批次 ID，先在服务端人工核对。
 
@@ -196,10 +186,7 @@ python -B skill/scripts/reader.py --submit-prepared CACHE_ID --project PROJECT -
 
 脚本会核对清单、解析参数和 `source.pdf` 哈希，复用原语言和 OCR 设置。已有批次、可能已提交、有上传记录或快照损坏时都会停止。`--submit-prepared` 不可与来源、`--language`、`--ocr`、`--resume`、`--recover` 或重试选项混用。
 
-</details>
-
-<details>
-<summary>原文件被移动或修改，如何离线找回解析时的版本</summary>
+#### 离线找回解析时的原始 PDF
 
 解析期间保留原文快照。完成后，只有结果 ZIP 内 PDF 与输入的 SHA-256 完全一致，才清理重复副本。
 
@@ -217,10 +204,7 @@ python -B skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cac
 
 命令返回 `original_pdf` 路径，必要时从已核验的 ZIP 恢复原文。整个过程离线完成，无需读取 Token，也不会覆盖用户当前的文件。已完成的历史缓存不会批量清理。真实样例中曾有 ZIP 内的 PDF 与上传文件字节不同，因此无法保证每次都能去重。
 
-</details>
-
-<details>
-<summary>排查凭据与下载错误，归档失败任务并重试</summary>
+#### 排查错误、归档失败任务与重试
 
 命令输出和清单文件中的 `diagnostic_log` 指向本次日志。日志通常位于 `<cache-root>/logs/<cache_id>/<run_id>.jsonl`，识别输入前位于 `logs/unassigned/`。清单还保留 `last_error`、`remote_error` 和历次日志的位置。
 
@@ -250,10 +234,6 @@ python -B skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/ca
 ```
 
 重试时沿用同一 PDF 和解析参数，包括原命令使用的 `--language` 和 `--ocr`。归档会保留失败缓存、清单和日志。新尝试记录旧批次及清单哈希。详细操作见 [诊断与恢复说明](skill/references/diagnostics.md)。
-
-</details>
-
-</details>
 
 ## 适用范围与验证
 

@@ -4,11 +4,14 @@
   <strong>English</strong> &nbsp;·&nbsp; <a href="README.md">简体中文</a>
 </p>
 
-**MinerU for Research** is a **Codex Skill** for close reading and literature review. Read papers alongside their code and data, then save findings, source locations, and open questions in a project library. When you reopen the project, see which version you read, where you stopped, and what still needs checking.
+**MinerU for Research** is a **Codex Skill** for close reading, literature reviews, and academic writing. It uses MinerU’s official Precision API to extract text, formulas, tables, and figures from PDFs and builds a **local library you can search offline** for each research project.
 
-- **Parse once, reuse across projects.** When the PDF bytes and parsing settings match, projects can share a verified cache while keeping separate libraries, notes, and reading histories.
-- **Trace citations back to the original.** Even if your local PDF changes, an intact, verified cache lets you recover the exact PDF offline.
-- **Near-zero dependencies.** The local library uses only the Python standard library. You can index, search, and read offline without downloading a model, setting up a vector database, or running a background service.
+- **Read a paper closely.** Ask Codex to check a proof step by step against the main text and appendix and show where each assumption comes into play.
+- **Compare papers.** Search papers and notes for a research question. Compare assumptions, experimental setups, and conclusions, with a supporting passage for each point.
+- **Link papers to code and data.** Check reported results against LaTeX appendices, source files, and Excel workbooks, down to individual lines of code or spreadsheet cells.
+- **Check citations as you write.** Trace each claim in your draft to the exact version and passage you cited. Flag statements that lack support or go beyond what the authors concluded.
+
+Projects can **reuse parsed results** when the PDF and parsing settings match. Each project keeps its own notes and reading history. The local library has **near-zero dependencies**. It uses only the Python standard library, with no model downloads or background services.
 
 [Download v0.1.0](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [Changes and checksum](CHANGELOG.md) · [View the workflow](skill/SKILL.md)
 
@@ -33,9 +36,9 @@
 
 > Use `$mineru-for-research` to search this project’s library. Which papers assume independent and identically distributed data, and which relax that assumption? Cite the passages for each version and list your own inferences separately.
 
-**Resume a manuscript review**
+**Revise a paper’s introduction**
 
-> Use `$mineru-for-research` to find the open questions from my last review. Check Table 2 in the revised manuscript against `results.xlsx`. Record the sheet and cell references and keep the earlier assessment.
+> Use `$mineru-for-research` to check the claims in `introduction.tex` about the limitations of existing methods against the project library. Show the passage supporting each claim in the cited paper and rewrite any overstatements. Flag unsupported claims without inventing citations.
 
 ## Installation
 
@@ -84,9 +87,6 @@ The Windows setup script can prepare a one-time reminder request for 09:00 Asia/
 
 ## Command-line guide (optional)
 
-<details>
-<summary>Parse papers, manage libraries, track reading progress, resume tasks, and recover original PDFs</summary>
-
 You can use the prompts above directly in Codex. To run the commands yourself, start in the cloned repository root. For a packaged installation, start in the installed folder and replace `skill/scripts/` with `scripts/`. Replace `PROJECT` with an existing project root and quote paths that contain spaces.
 
 ### Parse and register a paper
@@ -118,8 +118,7 @@ python -B skill/scripts/library.py --project PROJECT history --work WORK --pendi
 
 All of these library operations work offline. `--page` refers to a MinerU parsed page. Check page citations against the original PDF of the same version. Track parsing, actual reading, proof checks, and experimental replication separately.
 
-<details>
-<summary>Import a legacy index, choose a storage mode, and manage the cache</summary>
+### Import a legacy index, choose a storage mode, and manage the cache
 
 Use `plan` for a read-only preview of the old index and any gaps. After review, replace `CACHE_ID` with the selected paper’s `cache_id` to import only that material. If registration failed, use `plan --only CACHE_ID` to inspect that item.
 
@@ -138,17 +137,12 @@ Select a mode with `--mode` on import. Keep handwritten notes in `literature/not
 
 The default cache is `~/Documents/Codex/MinerU-Library`. In order of precedence, the reader uses `--cache-root`, `MINERU_CACHE_ROOT`, `cache_root` in the `config.json` next to `SKILL.md`, then the default. Keep local configuration out of version control.
 
-</details>
-
-<details>
-<summary>Cross-project search, version history, and local file formats</summary>
+### Cross-project search, version history, and local file formats
 
 - **Search and resume.** By default, `search` stays within the current project. Add other projects with `--also` or expand queries through local term co-occurrence with `--semantic`. Use `reindex` to update an optional SQLite FTS5 full-text index incrementally. Use `read` to select lines, blocks, or native locations. Continue with `read --resume TOKEN`, replacing `TOKEN` with the returned reading cursor.
 - **Versions and evidence.** Give a paper an `alias` and group papers by topic with `collection`. Use `record` to save findings, line references, content blocks, and a snapshot of a collection. Revise a record with `--supersedes` and review past findings and version warnings with `history --all`.
 - **Local materials.** Use `add` for Markdown, LaTeX, BibTeX, HTML, XML, JATS, code, CSV, JSON, XLSX, DOCX, PPTX, EPUB, images, and more. Look up source lines and spreadsheet cells without running code or recalculating formulas. Standalone images retain their originals and metadata without automatic OCR.
 - **Link and export.** Use `zotero` to match a local export by item key or DOI. By default, `export` includes only catalog metadata and related lists. Use `--portable` for supported reading files and `--originals` for registered, hash-verified originals. Include reading evidence with `--portable --with-evidence`. If a record says you checked the original, also add `--originals` and keep that file available. Run `verify` after migration, review omissions, and check content and permissions before sharing.
-
-</details>
 
 ### Recover a task or an original PDF
 
@@ -158,8 +152,7 @@ For an existing batch, keep the original cache root and project options. Replace
 python -B skill/scripts/reader.py --resume CACHE_ID --project PROJECT --title "Paper title"
 ```
 
-<details>
-<summary>Check a pending upload or query status once</summary>
+#### Check upload status and set the polling time
 
 MinerU may briefly report `waiting-file` after HTTP 200, 201, or 204 confirms the upload. During a **15-second grace period** from that confirmation, the reader checks the saved batch, normally every 5 seconds. Repeating the command does not restart the grace period. Normal polling continues for `pending`, `running`, or `converting`.
 
@@ -183,10 +176,7 @@ python -B skill/scripts/reader.py --status CACHE_ID --cache-root "/path/to/cache
 
 `--status` needs a token, makes at most one GET, and records the observation without changing local processing state. On success, `state=queried` means the query succeeded. Check `current_remote_state` and `last_successful_query_at` for the result. After a query failure, `last_known_remote_state` is historical. When the remote job is done, use `--resume CACHE_ID` to download the result.
 
-</details>
-
-<details>
-<summary>Submit a saved PDF for the first time after fixing a credential issue</summary>
+#### Submit a saved PDF for the first time
 
 Use the following command only if a credential failure or explicit API authentication rejection left `state=prepared`, you confirmed no batch exists, and you have permission to upload. It **creates a batch and uploads the PDF**. Keep the original `--cache-root`, project, title, and registration options. If submission is uncertain and you have no batch ID, reconcile the task through the service account first.
 
@@ -196,10 +186,7 @@ python -B skill/scripts/reader.py --submit-prepared CACHE_ID --project PROJECT -
 
 The reader checks the manifest, parsing parameters, and `source.pdf` hash, then reuses the original language and OCR settings. An existing batch, uncertain submission, upload history, or damaged snapshot blocks submission. Do not combine `--submit-prepared` with a source, `--language`, `--ocr`, `--resume`, `--recover`, or retry options.
 
-</details>
-
-<details>
-<summary>Recover the exact PDF offline after the original has moved or changed</summary>
+#### Recover the original PDF offline
 
 The reader keeps a snapshot during parsing. It removes redundant copies only if a PDF in the result ZIP matches the input SHA-256 hash.
 
@@ -217,10 +204,7 @@ python -B skill/scripts/reader.py --original CACHE_ID --cache-root "/path/to/cac
 
 The command returns the `original_pdf` path and restores the parsed version from the verified ZIP if needed. It works offline without reading a token or overwriting your current file. The reader leaves older completed caches in place. Some real ZIPs contained a PDF with different bytes, so deduplication is not always possible.
 
-</details>
-
-<details>
-<summary>Diagnose credential and download errors, archive a failed task, and retry</summary>
+#### Diagnose errors, archive a failed task, and retry
 
 Find the log via `diagnostic_log` in the command output or manifest. Logs live at `<cache-root>/logs/<cache_id>/<run_id>.jsonl`, or under `logs/unassigned/` before the input is identified. The manifest keeps `last_error`, `remote_error`, and references to previous logs.
 
@@ -250,10 +234,6 @@ python -B skill/scripts/reader.py "/path/to/paper.pdf" --cache-root "/path/to/ca
 ```
 
 Keep the original PDF and parsing settings, including the same `--language` and `--ocr` flags. The archive retains the failed cache, manifest, and logs. The new attempt references the old batch and manifest hash. See [Diagnostics and recovery](skill/references/diagnostics.md).
-
-</details>
-
-</details>
 
 ## Scope and verification
 
