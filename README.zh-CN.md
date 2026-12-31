@@ -21,6 +21,10 @@
 
 ## 安装
 
+[下载 v0.1.0 安装包](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [更新记录与校验值](CHANGELOG.md)
+
+使用安装包时，解压后将 `mineru-for-research` 文件夹放入 Codex 技能目录。升级前备份旧目录并保留本机 `config.json`。也可按下方命令从源码安装。
+
 需要 Python 3.10 或更高版本。请在运行脚本的 Python 环境中安装 `requests`。
 
 ```sh

@@ -21,6 +21,10 @@ The skill uses MinerU’s official Precision API v4 in `vlm` mode to save Markdo
 
 ## Installation
 
+[Download v0.1.0](https://github.com/whywhybe/mineru-for-research/releases/download/v0.1.0/mineru-for-research-v0.1.0.zip) · [Changes and checksum](CHANGELOG.md)
+
+For the packaged installation, extract the ZIP and place the `mineru-for-research` folder in your Codex skills directory. Before upgrading, back up the old folder and retain your local `config.json`. You can also install from source using the commands below.
+
 Use Python 3.10 or later. Install `requests` in the Python environment that will run the reader.
 
 ```sh
